@@ -124,7 +124,7 @@ def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc, s
     reused = bool(run.online and cached and cached["fp"] == fp)
     step("debate", status="running", reused=reused)
     debate_out = cached["debate"] if reused else agents.debate(meta, accepted, run.meter, run.online)
-    verified, dropped = agents.verify_all(debate_out, by_id)
+    verified, dropped = agents.verify_all(debate_out, by_id, run.meter, run.online)
     step("debate", status="done", reused=reused,
          arguments={r: len(v) for r, v in verified.items()}, dropped=len(dropped))
     if reused:
@@ -183,7 +183,8 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     debate_out, verified, dropped, judgement, reused, consistency = _debate_and_judge(
         run, meta, accepted, by_id, prior, comps, prev, new_acc, step)
     drivers, d_drop = citations.verify(judgement.get("key_drivers", []), by_id)
-    dropped += [{**b, "agent": "judge"} for b in d_drop]
+    drivers, d_unsup = agents.support_check(drivers, by_id, run.meter, run.online)
+    dropped += [{**b, "agent": "judge"} for b in d_drop + d_unsup]
     forecast = _forecast(run.ticker, judgement, prior, comps)
     step("judge", status="done", probability=forecast["probability"], llm_probability=forecast["llm_probability"],
          prior=prior, reused=reused)

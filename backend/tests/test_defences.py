@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from app import citations, gatekeeper, risk
+from app import agents, citations, gatekeeper, risk
 
 
 def ev(i, text, tier=3, origin="user", kind="feed", source="x"):
@@ -187,3 +187,47 @@ def test_fabricated_earnings_jump_needs_confirmation():
 def test_ordinary_news_is_not_quarantined(text):
     out = screen([ev("F1", text, tier=2, origin="researcher", kind="news")])
     assert not [r for r in out["rejected"] if r["status"] == "QUARANTINED"], text
+
+
+# --- claim support: a real quote must still back what the claim says -------------------------------------
+
+EV = {"E1": {"id": "E1", "text": "Revenue rose 12.4% to Rs 2,35,000 crore in Q2. Shares fell 3% on the day.",
+             "source": "NSE filing", "url": "", "tier": 1}}
+
+
+def test_claim_with_invented_number_is_dropped():
+    ok, bad = citations.verify([
+        {"claim": "Revenue grew about 12%", "evidence_id": "E1", "quote": "Revenue rose 12.4%"},
+        {"claim": "Revenue grew 18%, beating peers", "evidence_id": "E1", "quote": "Revenue rose 12.4%"},
+    ], EV)
+    assert [c["claim"] for c in ok] == ["Revenue grew about 12%"]
+    assert "18%" in bad[0]["why"]
+
+
+def test_support_check_drops_what_the_model_rejects(monkeypatch):
+    agents._SUPPORT_CACHE.clear()
+    claims = [{"claim": "Shares fell 3%", "evidence_id": "E1", "quote": "Shares fell 3% on the day"},
+              {"claim": "Shares fell because of fraud", "evidence_id": "E1", "quote": "Shares fell 3% on the day"}]
+    monkeypatch.setattr(agents.llm, "chat_json", lambda *a, **k: {"verdicts": [
+        {"i": 0, "supported": True}, {"i": 1, "supported": False, "why": "quote gives no cause"}]})
+    keep, bad = agents.support_check(claims, EV, None, online=True)
+    assert [c["claim"] for c in keep] == ["Shares fell 3%"]
+    assert "no cause" in bad[0]["why"] and bad[0]["evidence_id"] == "E1"
+
+
+def test_support_check_fails_open(monkeypatch):
+    agents._SUPPORT_CACHE.clear()
+    claims = [{"claim": "x", "evidence_id": "E1", "quote": "y"}]
+
+    def boom(*a, **k):
+        raise TimeoutError
+    monkeypatch.setattr(agents.llm, "chat_json", boom)
+    assert agents.support_check(claims, EV, None, online=True) == (claims, [])
+    assert agents.support_check(claims, EV, None, online=False) == (claims, [])
+
+
+def test_malformed_debate_output_is_not_scored_as_claims():
+    raw = ['{"claim": "P/E is 21.66", "evidence_id": "E4", "quote": "trailing P/E is 21.66"}',
+           "strongest_point", ":", {"claim": "ok", "evidence_id": "E1", "quote": "q"}, 7]
+    assert [a["claim"] for a in agents._clean_args(raw)] == ["P/E is 21.66", "ok"]
+    assert agents._clean_args("not json") == []

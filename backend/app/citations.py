@@ -52,6 +52,41 @@ def locate_elided(quote: str, text: str):
     return ("elided", 0, pos)
 
 
+# A "data" number: has a unit or currency, or a decimal point. Bare small integers ("4 weeks", "NIFTY 50")
+# and years are wording, not data, so they are not checked.
+DATA_NUM = re.compile(
+    r"(?P<cur>₹|\brs\.?\s?|\binr\s?)?(?P<num>[+\-−]?\d[\d,]*(?:\.\d+)?)\s?"
+    r"(?P<unit>%|pp\b|percentage points?|percent\b|crore\b|cr\b|lakh\b|bn\b|billion\b|mn\b|million\b|x\b)?",
+    re.I)
+
+
+def _data_numbers(text: str) -> list[tuple[str, float, int]]:
+    out = []
+    for m in DATA_NUM.finditer(text):
+        raw = m.group("num").replace(",", "").replace("−", "-").lstrip("+")
+        has_unit, decimals = bool(m.group("cur") or m.group("unit")), len(raw.split(".")[1]) if "." in raw else 0
+        try:
+            val = abs(float(raw))
+        except ValueError:
+            continue
+        if not (has_unit or decimals) or (1900 <= val <= 2100 and not decimals and not has_unit):
+            continue
+        out.append((m.group(0).strip(), val, decimals))
+    return out
+
+
+def unsupported_numbers(claim: str, source_text: str) -> list[str]:
+    """Data numbers in the claim that appear nowhere in the cited evidence (allowing for rounding)."""
+    have = [v for _, v, _ in _data_numbers(source_text)] + [abs(float(n.replace(",", ""))) for n in
+                                                            re.findall(r"\d[\d,]*(?:\.\d+)?", source_text)]
+    missing = []
+    for shown, val, decimals in _data_numbers(claim):
+        tol = 0.5 * 10 ** -decimals + 1e-9
+        if not any(abs(val - h) <= tol for h in have):
+            missing.append(shown)
+    return missing
+
+
 def verify(claims: list[dict], evidence: dict[str, dict]) -> tuple[list[dict], list[dict]]:
     ok, dropped = [], []
     if not isinstance(claims, list):
@@ -72,6 +107,10 @@ def verify(claims: list[dict], evidence: dict[str, dict]) -> tuple[list[dict], l
         loc = locate(quote, e["text"]) or locate_elided(quote, e["text"])
         if not loc:
             dropped.append({**c, "why": f"quote not found in {eid}"})
+            continue
+        made_up = unsupported_numbers(claim, e["text"])
+        if made_up:
+            dropped.append({**c, "why": f"claim states {', '.join(made_up[:3])}, which is not in the cited source {eid}"})
             continue
         ok.append({"claim": claim, "evidence_id": eid, "quote": quote, "match": loc[0],
                    "source": e["source"], "url": e["url"], "tier": e["tier"]})

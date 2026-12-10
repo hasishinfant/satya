@@ -275,7 +275,8 @@ def research(ticker: str) -> dict:
            f"and 6-month return is {_pct(st['r6m'])}.", tier=1)
     if st["idx_r3m"] is not None:
         ev.add("benchmark", "Yahoo Finance (NIFTY 50 index data)", "https://finance.yahoo.com/quote/%5ENSEI",
-               f"Over the same 3 months the NIFTY 50 index returned {_pct(st['idx_r3m'])}, so {ticker} "
+               f"Over the same 3 months {ticker} returned {_pct(st['r3m'])} and the NIFTY 50 index returned "
+               f"{_pct(st['idx_r3m'])}, so {ticker} "
                f"{'outperformed' if st['r3m'] > st['idx_r3m'] else 'underperformed'} the index by "
                f"{abs(st['r3m'] - st['idx_r3m']) * 100:.1f} percentage points.", tier=1)
     beta_txt = f", and the beta to NIFTY 50 is {st['beta']:.2f}" if st["beta"] is not None else ""

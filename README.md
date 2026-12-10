@@ -14,7 +14,7 @@ Pick an NSE stock. Satya:
 | 01 | **Researches** | Pulls live prices, NIFTY 50 benchmark, fundamentals, quarterly results and news, and turns each into a citable evidence chunk (`E1`, `E2`…) with source, URL, tier and timestamp. |
 | 02 | **Debates** | **Bull**, **Bear** and **Skeptic** agents argue using accepted evidence only; a **Judge** agent forms the thesis. |
 | 03 | **Commits to a forecast** | e.g. *"47% probability that RELIANCE.NS beats the NIFTY 50 over the next 4 weeks"*. The Judge's probability is blended 50/50 with a transparent statistical prior (3-month mean reversion vs NIFTY, volatility shrinkage, macro rate shocks; backtested, see *Calibration*) and clamped to 20–80% for calibration. |
-| 04 | **Cites everything** | Every claim must carry an evidence ID **and a verbatim quote**. A code-level verifier checks that the quote really appears in that source (light rewording is tolerated, but **every number quoted must appear in the source**); failures are dropped and counted as hallucinations. Click any citation chip to open the source passage. |
+| 04 | **Cites everything** | Every claim must carry an evidence ID **and a verbatim quote**. A code-level verifier checks that the quote really appears in that source (light rewording is tolerated, but **every number quoted must appear in the source**); failures are dropped and counted as hallucinations. A real quote is not enough: every data number in the *claim* (%, ₹, crore, decimals) must also appear in the cited source, and a small model reads each claim against its source in one batched call and drops claims the source contradicts or does not contain. That check can only remove claims, never add them, and if it fails the run continues on the code checks. Click any citation chip to open the source passage. |
 | 05 | **Rejects manipulation** | A **Gatekeeper written in code, not delegated to the LLM**, screens everything before any model sees it (see below). |
 | 06 | **Manages risk** | ₹10 lakh paper portfolio: ≤10% per stock, ≤30% per sector, 15% drawdown budget (historical simulation), 8% stop-losses, >55% probability entry bar. Stress tests: RBI +50 bps hike, NIFTY −10%, largest sector −20%, every stop hit. |
 | 07 | **Explains simply** | Plain-language summary in **English and Hindi**, jargon glossary, and **voice read-out** (browser speech synthesis). |
@@ -43,7 +43,7 @@ React (Vite) UI ──► FastAPI
                      ├─ gatekeeper.py   sanitise · injection quarantine · hype · corroboration · coordination
                      ├─ pipeline.py     one analysis run, as small steps (screen → debate → judge → explain)
                      ├─ agents.py       Bull / Bear / Skeptic → Judge → Explainer (Groq), statistical prior, guardrails
-                     ├─ citations.py    quote-in-source verification
+                     ├─ citations.py    quote-in-source + claim-number verification
                      └─ risk.py         paper portfolio, limits, stress tests
 ```
 
@@ -109,7 +109,7 @@ Every attack is now a regression test that passes **without** the classifier, al
 ## Quality
 
 - `ruff` lint (pyflakes, bugbear, bandit security rules, complexity ≤ 12) passes with zero findings.
-- **58 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation verification, risk limits, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
+- **64 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation and claim-support verification, live progress streaming, risk limits, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
 - GitHub Actions CI runs the lint, tests and frontend build on every push.
 
 ## Accessibility
