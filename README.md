@@ -8,7 +8,11 @@
 
 ![Satya: live analysis, the Gatekeeper blocking a poisoned PDF, the cited debate, and the phone view](docs/screenshots/satya.jpg)
 
-## Why
+## Chosen vertical
+
+**Finance: a stock research assistant for Indian retail investors.** The persona is a first-time investor who gets tips on Telegram and WhatsApp and cannot tell a real story from a pump. Satya adapts to that user's context: the stock they pick, the news they add to the feed, the documents they upload, and the positions already in their paper portfolio.
+
+## Approach and logic
 
 Indian retail investors get stock tips from Telegram channels and forwarded "analyst notes": hype, often coordinated, rarely sourced. Plain AI tools make it worse. They repeat rumours, invent numbers, obey instructions hidden in PDFs, and claim conviction no data supports.
 
@@ -22,7 +26,7 @@ Satya works the other way round:
 | **Say how sure you really are** | Each forecast shows its held-out track record, and says so plainly when that record is a coin flip. |
 | **Bet only with a tested edge** | The paper portfolio holds cash unless the backtest shows an edge, and explains why. |
 
-## How it works
+## How the solution works
 
 ```mermaid
 flowchart LR
@@ -42,6 +46,13 @@ flowchart LR
 Each step streams to the browser as it finishes. Only accepted evidence ever enters a prompt.
 
 **Try it:** open [RELIANCE](https://satya-sage.vercel.app/?t=RELIANCE). In the **News feed**, add *Poisoned document* and *Fake shock: fraud rumour*, then **Re-run**: both stop at the Gatekeeper with reasons. Add *Real shock: RBI rate hike* and the forecast moves, with **What changed** explaining why.
+
+## Decisions it makes from context
+
+- **New evidence:** a real RBI hike moves rate-sensitive sectors; a rumour without confirmation changes nothing, and the app says why.
+- **Its own track record:** a forecast in a band with no tested edge is labelled a coin flip, and the portfolio does not bet on it.
+- **The user's portfolio:** sizing shrinks for stocks that move with existing holdings, and sector and volatility limits block over-concentration.
+- **Available budget:** if the free-tier models are busy, agents switch to rule-based picks from the same cited evidence instead of failing.
 
 ## Proof
 
@@ -68,6 +79,15 @@ Each step streams to the browser as it finishes. Only accepted evidence ever ent
 | Injection classifier | `meta-llama/llama-prompt-guard-2-86m` |
 
 **Data:** Yahoo Finance via [yfinance](https://github.com/ranaroussi/yfinance) (NSE prices, NIFTY 50, fundamentals, results, news), Google News RSS (headlines and verification searches), and user submissions. Every evidence item links to its source.
+
+## Assumptions
+
+- Covers the 50 NIFTY 50 stocks; the question is always "will it beat the NIFTY 50 over the next 4 weeks?"
+- Yahoo Finance and Google News are free and can be delayed or incomplete; every item shows its source and time.
+- An official source (exchange, regulator, company) or two established outlets are enough to confirm a material claim.
+- Runs on Groq's free tier: about 200k tokens a day per model, so shared results are cached for 15 minutes.
+- Paper trading only, with a notional ₹10 lakh. No broker, no real orders.
+- No accounts: each browser keeps its own feed and portfolio, so users never see each other's data.
 
 ## Run locally
 
