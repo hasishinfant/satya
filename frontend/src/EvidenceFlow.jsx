@@ -271,7 +271,7 @@ export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = nul
         <span><i style={{ background: 'var(--info)' }} />Context</span>
       </div>
 
-      <table className="sr-only">
+      <div className="sr-only"><table>
         <caption>Evidence flow as a table</caption>
         <thead><tr><th scope="col">Item</th><th scope="col">Source</th><th scope="col">Gatekeeper</th><th scope="col">Used by</th></tr></thead>
         <tbody>
@@ -279,7 +279,7 @@ export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = nul
             <tr key={it.id}><td>{it.id}</td><td>{it.source}</td><td>{it.gate}</td><td>{it.usedBy.join(', ') || 'Blocked'}</td></tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </section>
   )
 }

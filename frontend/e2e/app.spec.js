@@ -60,6 +60,12 @@ test.describe('on a phone', () => {
     await expect(evidence).toHaveAttribute('open', '')
     await expect(page.locator('[id^="ev-"]:focus')).toBeInViewport()
   })
+
+  test('the page never scrolls sideways', async ({ page }) => {
+    await page.goto('/?t=TCS')
+    await expect(page.locator('.flow-panel:not(.is-live)')).toBeVisible({ timeout: 20000 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  })
 })
 
 test('the paper portfolio takes a sized position when there is an edge', async ({ page }) => {

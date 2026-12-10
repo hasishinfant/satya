@@ -62,7 +62,7 @@ export function Verdict({ res, onOpen, calib }) {
 
       {worst && (
         <AlertButton id={worst.id} onOpen={onOpen}>
-          <Icon name="shieldX" className="bad" />
+          <Icon name={STATUS[worst.status]?.icon || 'shieldX'} className="bad" />
           <span className="alert-text">{(STATUS[worst.status]?.label || worst.status)} · {worst.id}: {worst.reason}</span>
         </AlertButton>
       )}

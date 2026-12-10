@@ -23,14 +23,13 @@ const P = {
   megaphone: ['M4 10.5v3a1 1 0 0 0 1 1h2.5L15 19V5L7.5 9.5H5a1 1 0 0 0-1 1z', 'M18.5 9.5a3.5 3.5 0 0 1 0 5', 'M8 14.5l1 5h2.5'],
   network: ['circle:6,6,2.2', 'circle:18,6,2.2', 'circle:12,18,2.2', 'M8.2 6h7.6', 'M7.2 7.9l3.7 8', 'M16.8 7.9l-3.7 8'],
   external: ['M14 4.5h5.5V10', 'M19.5 4.5L11 13', 'M18 13.5V18a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 18V8a1.5 1.5 0 0 1 1.5-1.5H11'],
-  file: ['M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8L14 3.5z', 'M14 3.5V8h4.5', 'M9 13h6', 'M9 16.5h4'],
 }
 
 export function Icon({ name, size = 16, className = '' }) {
   const parts = P[name]
   if (!parts) return null
   return (
-    <svg className={'icon ' + className} width={size} height={size} viewBox="0 0 24 24" fill="none"
+    <svg className={'icon ' + className} data-icon={name} width={size} height={size} viewBox="0 0 24 24" fill="none"
       stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       {parts.map((d, i) => {
         if (d.startsWith('circle:')) { const [cx, cy, r] = d.slice(7).split(','); return <circle key={i} cx={cx} cy={cy} r={r} /> }
