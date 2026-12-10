@@ -12,7 +12,6 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 
 import pandas as pd
 
@@ -21,10 +20,6 @@ from . import agents, citations, data, gatekeeper, llm, scenarios, state
 
 class AnalysisError(Exception):
     """Raised when market data for a ticker cannot be fetched."""
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 @dataclass
@@ -141,7 +136,7 @@ def _debate_and_judge(run: Run, meta: dict, accepted: list[dict], by_id: dict, p
     judgement = agents.judge(meta, accepted, verified, prior, comps, run.meter, run.online,
                              previous=previous, new_evidence=new_acc)
     consistency = consistency_check(judgement, previous, prior, prev.get("prior") if prev else None)
-    healthy = not any(d.get("error") for d in debate_out.values()) and "unavailable" not in judgement.get("thesis", "")
+    healthy = not any(d.get("error") for d in debate_out.values()) and not judgement.get("fallback")
     if run.online and healthy:
         state.DEBATE_CACHE[run.ticker] = {"fp": fp, "debate": debate_out, "judge": judgement}
     return debate_out, verified, dropped, judgement, False, consistency
@@ -152,7 +147,7 @@ def _degraded(run: Run, debate_out: dict, judgement: dict) -> dict | None:
     if not run.online:
         return None
     agents_down = [r for r, d in debate_out.items() if d.get("error")]
-    if "unavailable" in str(judgement.get("thesis", "")):
+    if judgement.get("fallback"):
         agents_down.append("judge")
     if not agents_down:
         return None
@@ -237,7 +232,7 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
 
     claims_total = sum(len(v) for v in verified.values()) + len(drivers) + len(dropped)
     result = {
-        "ticker": run.ticker, "meta": meta, "run_at": _now(),
+        "ticker": run.ticker, "meta": meta, "run_at": data.now(),
         "run_number": (prev["run_number"] + 1) if prev else 1,
         "mode": "groq" if run.online else "offline (set GROQ_API_KEY for LLM agents)",
         "models": {"debaters": llm.ROLE_MODELS, "judge": judgement.get("_model") or llm.BIG_MODEL,

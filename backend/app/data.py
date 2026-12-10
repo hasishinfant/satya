@@ -64,7 +64,8 @@ def tier_for(source: str = "", url: str = "", trust_name: bool = True) -> int:
     return 3
 
 
-def _now() -> str:
+def now() -> str:
+    """Current UTC time as an ISO-8601 string: the one timestamp format used everywhere."""
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
@@ -200,7 +201,7 @@ class _Evidence(list):
         self.append({
             "id": f"E{len(self) + 1}", "kind": kind, "source": source, "url": url,
             "tier": tier if tier is not None else tier_for(source, url),
-            "published": published or _now(), "text": text, "origin": "researcher",
+            "published": published or now(), "text": text, "origin": "researcher",
         })
 
 
@@ -279,7 +280,7 @@ def research(ticker: str) -> dict:
 
     result = {
         "meta": {"ticker": ticker, "name": name, "sector": sector, "industry": info.get("industry"),
-                 "fetched_at": _now()},
+                 "fetched_at": now()},
         "stats": {k: v for k, v in st.items() if k not in ("returns", "idx_returns")},
         "returns": st["returns"], "idx_returns": st["idx_returns"],
         "evidence": list(ev),

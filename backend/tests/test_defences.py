@@ -401,3 +401,12 @@ def test_an_unchanged_forecast_says_so():
     text = agents.change_explanation(prev, {"probability": 0.5, "direction": "neutral", "prior_components": []},
                                      [], [], None, False)
     assert text.startswith("Forecast unchanged at 50%") and "neutral → neutral" not in text
+
+
+def test_degraded_is_flagged_by_the_judge_fallback_not_by_its_wording():
+    from app import llm, pipeline
+    run = pipeline.Run(ticker="TEST.NS", online=True, meter=llm.CostMeter(), started=0.0)
+    debate = {"bull": {}, "bear": {}, "skeptic": {}}
+    honest = {"thesis": "Fresh margin data is unavailable, so the case rests on price trends."}
+    assert pipeline._degraded(run, debate, honest) is None
+    assert pipeline._degraded(run, debate, {"thesis": "x", "fallback": True})["agents"] == ["judge"]

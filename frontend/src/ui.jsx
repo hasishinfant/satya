@@ -3,20 +3,46 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Icon } from './icons'
 import { pct } from './lib'
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
+  'textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+
+// Keep Tab and Shift+Tab inside an open dialog: wrap from the last control to the first and back.
+function trapTab(e, box) {
+  const items = [...box.querySelectorAll(FOCUSABLE)]
+  if (!items.length) return
+  const at = document.activeElement
+  const outside = !box.contains(at)
+  if (e.shiftKey && (outside || at === items[0] || at?.id === 'drawer-title')) {
+    e.preventDefault()
+    items[items.length - 1].focus()
+  } else if (!e.shiftKey && (outside || at === items[items.length - 1])) {
+    e.preventDefault()
+    items[0].focus()
+  }
+}
+
 export function Drawer({ title, open, onClose, children }) {
   const head = useRef()
+  const box = useRef()
   useEffect(() => {
     if (!open) return undefined
+    const opener = document.activeElement // focus goes back here when the drawer closes
     head.current?.focus()
-    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose()
+      else if (e.key === 'Tab' && box.current) trapTab(e, box.current)
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
+    }
   }, [open, onClose])
   if (!open) return null
   return (
     <>
       <div className="scrim" onClick={onClose} aria-hidden="true" />
-      <div className="drawer glass-strong" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div className="drawer glass-strong" role="dialog" aria-modal="true" aria-labelledby="drawer-title" ref={box}>
         <div className="drawer-head">
           <h2 id="drawer-title" ref={head} tabIndex={-1}>{title}</h2>
           <button type="button" className="text-btn" onClick={onClose}>Close</button>

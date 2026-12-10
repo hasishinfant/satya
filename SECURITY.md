@@ -25,6 +25,7 @@ Report a problem by opening a GitHub issue marked `security`, or by contacting t
 - **Links:** only `http(s)` URLs are stored (server) or rendered (`safeHref` in the browser), so `javascript:` and `data:` links cannot reach the page. React escapes all text, and the UI never uses `dangerouslySetInnerHTML`.
 - **Headers:** strict `Content-Security-Policy` (`script-src 'self'`, `frame-ancestors 'none'`, `base-uri 'none'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy` and `Permissions-Policy`.
 - **CORS:** off by default. Allowed origins come from `ALLOWED_ORIGINS`, with only `GET`/`POST` and `Content-Type`.
+- **No public API map:** the interactive docs and OpenAPI schema are off in production (`ENABLE_API_DOCS=1` turns them on locally).
 - **Rate limits:** sliding window per client: 6 analyses and 30 writes a minute (configurable). `X-Forwarded-For` is trusted only when `TRUST_PROXY=1`, and then only its last entry (the one our proxy appends). The client table is purged so it cannot grow without limit.
 - **Static files:** resolved strictly inside `backend/static`. Path traversal falls back to the app shell.
 - **Errors:** streamed failures return a generic message, and details go to the server log only.

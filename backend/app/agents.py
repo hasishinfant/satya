@@ -244,7 +244,7 @@ def judge(meta: dict, accepted: list[dict], verified_args: dict[str, list[dict]]
         return llm.chat_json(system, user, meter, big=True, temperature=0.0)
     except llm.CALL_ERRORS as e:
         return {"llm_probability": prior, "thesis": f"Judge unavailable ({e}); using statistical prior.",
-                "key_drivers": [], "what_would_change_my_mind": [], "confidence_note": "fallback"}
+                "key_drivers": [], "what_would_change_my_mind": [], "confidence_note": "fallback", "fallback": True}
 
 
 def _ignored(n: int) -> str:

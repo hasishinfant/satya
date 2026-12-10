@@ -124,3 +124,23 @@ test('no serious or critical accessibility issues (axe-core, WCAG 2.1 AA)', asyn
   const serious = violations.filter((v) => ['serious', 'critical'].includes(v.impact))
   expect(serious.map((v) => `${v.id}: ${v.help} ${v.nodes.map((n) => n.html.slice(0, 160)).join(" | ")}`)).toEqual([])
 })
+
+test('drawers keep keyboard focus inside and return it to the button that opened them', async ({ page }) => {
+  await page.goto('/')
+  const opener = page.getByRole('button', { name: /News feed/ })
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'News feed' })
+  await expect(dialog).toBeVisible()
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Tab')
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true)
+  }
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Shift+Tab')
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true)
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(opener).toBeFocused()
+})

@@ -272,3 +272,8 @@ def test_vercel_installs_the_same_pinned_libraries_as_the_backend():
     backend, vercel = reqs(root / "backend" / "requirements.txt"), reqs(root / "requirements.txt")
     assert vercel == {r for r in backend if not r.startswith("uvicorn")}
     assert all("==" in r for r in vercel)  # a redeploy never picks up an untested release
+
+
+def test_api_docs_are_off_in_production(client):
+    assert client.get("/api/docs").status_code == 404
+    assert client.get("/api/openapi.json").status_code == 404
