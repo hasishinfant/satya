@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import EvidenceFlow from './EvidenceFlow'
 
 const API = import.meta.env.VITE_API_URL || ''
 const pct = (x, d = 0) => (x == null ? '–' : `${(x * 100).toFixed(d)}%`)
@@ -24,6 +26,96 @@ const store = {
   set: (k, v) => { try { localStorage.setItem('satya:' + k, JSON.stringify(v)) } catch { /* private mode */ } },
 }
 
+function Drawer({ title, open, onClose, children }) {
+  const head = useRef()
+  useEffect(() => {
+    if (!open) return undefined
+    head.current?.focus()
+    const onKey = (e) => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+  if (!open) return null
+  return (
+    <>
+      <div className="scrim" onClick={onClose} aria-hidden="true" />
+      <aside className="drawer glass-strong" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+        <div className="drawer-head">
+          <h2 id="drawer-title" ref={head} tabIndex={-1}>{title}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">✕</button>
+        </div>
+        {children}
+      </aside>
+    </>
+  )
+}
+
+// Plain-word status for each metric, so colour is never the only signal.
+const level = {
+  ret: (x) => (x >= 0 ? ['Up', 'ok'] : ['Down', 'bad']),
+  vol: (x) => (x < 0.25 ? ['Low', 'ok'] : x < 0.4 ? ['Medium', 'warn'] : ['High', 'bad']),
+  beta: (x) => (x < 0.9 ? ['Defensive', 'ok'] : x <= 1.2 ? ['Market-like', 'info'] : ['Aggressive', 'warn']),
+  dd: (x) => (x > -0.1 ? ['Mild', 'ok'] : x > -0.2 ? ['Moderate', 'warn'] : ['Deep', 'bad']),
+}
+
+function Verdict({ res, onOpen }) {
+  const f = res.forecast, p = res.price
+  const worst = res.rejected.find((r) => ['QUARANTINED', 'COORDINATED'].includes(r.status)) || res.rejected[0]
+  const rows = [
+    ['1-month return', signed(p.r1m), level.ret(p.r1m)],
+    ['3-month return', signed(p.r3m), level.ret(p.r3m)],
+    p.idx_r3m != null && ['3-month vs NIFTY 50', signed(p.r3m - p.idx_r3m), level.ret(p.r3m - p.idx_r3m)],
+    ['Volatility (yearly)', pct(p.vol), level.vol(p.vol)],
+    p.beta != null && ['Beta to NIFTY', p.beta.toFixed(2), level.beta(p.beta)],
+    ['Max drawdown', pct(p.mdd, 1), level.dd(p.mdd)],
+  ].filter(Boolean)
+  return (
+    <>
+      <div className="v-head">
+        <div>
+          <h2 className="v-title">{res.meta.name}</h2>
+          <div className="muted small">{res.meta.sector} · {res.meta.industry}</div>
+        </div>
+        <span className="tick-chip">{res.ticker}</span>
+      </div>
+
+      <div className={'kpi ' + f.direction}>
+        <div className="kpi-label"><span aria-hidden="true">⚡</span> Chance to beat NIFTY 50</div>
+        <Spark series={res.series} />
+        <div className="kpi-num">{pct(f.probability)}</div>
+      </div>
+      <Gauge p={f.probability} />
+      <p className="statement">{f.statement}</p>
+
+      {worst && (
+        <button type="button" className="alert" onClick={() => onOpen(worst.id)}>
+          <span className="dot bad" aria-hidden="true" />
+          <span className="alert-text">{(STATUS[worst.status]?.label || worst.status)} · {worst.id}: {worst.reason}</span>
+        </button>
+      )}
+
+      <table className="metrics">
+        <caption className="sr-only">Key numbers for {res.meta.name}</caption>
+        <tbody>
+          <tr><th scope="row">Last price</th><td>₹{p.last.toLocaleString('en-IN')}</td><td className="muted small">{p.last_date}</td></tr>
+          {rows.map(([label, value, [word, t]]) => (
+            <tr key={label}><th scope="row">{label}</th><td>{value}</td><td className={'status ' + t}><span className={'dot ' + t} aria-hidden="true" />{word}</td></tr>
+          ))}
+        </tbody>
+      </table>
+
+      <div className="inset small">
+        <div className="muted">Judge {pct(f.llm_probability)} · Statistical prior {pct(f.statistical_prior)} · {f.blend}</div>
+        {res.consistency_check && <div className="warn-text"><span aria-hidden="true">🛡️ </span>Consistency check: {res.consistency_check}</div>}
+        <details>
+          <summary>How the statistical prior was built</summary>
+          <ul>{f.prior_components.map((c) => <li key={c.factor}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={onOpen} />}</li>)}</ul>
+        </details>
+      </div>
+    </>
+  )
+}
+
 const STATUS = {
   QUARANTINED: { cls: 'red', label: 'Quarantined', icon: '⛔' },
   UNVERIFIED: { cls: 'amber', label: 'Unverified', icon: '⚠️' },
@@ -37,9 +129,9 @@ function Spark({ series }) {
   const pts = series.map((v, i) => `${(i / (series.length - 1)) * w},${h - ((v - min) / (max - min || 1)) * h}`).join(' ')
   const up = series[series.length - 1] >= series[0]
   return (
-    <svg width={w} height={h} className="spark" role="img"
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="spark" role="img"
       aria-label={`Price chart: ${up ? 'up' : 'down'} from ₹${series[0]} to ₹${series[series.length - 1]} over the period`}>
-      <polyline points={pts} fill="none" stroke={up ? 'var(--green)' : 'var(--red)'} strokeWidth="1.6" />
+      <polyline points={pts} fill="none" stroke={up ? 'var(--ok)' : 'var(--bad)'} strokeWidth="2.2" vectorEffect="non-scaling-stroke" className="spark-line" />
     </svg>
   )
 }
@@ -109,7 +201,7 @@ function Explainer({ ex }) {
   )
 }
 
-function FeedPanel({ ticker, feed, onAdd, onClear }) {
+function FeedPanel({ ticker, feed, onAdd, onClear, onRerun, canRerun }) {
   const [f, setF] = useState({ title: '', body: '', source: '', url: '', scope: 'stock' })
   const [samples, setSamples] = useState([])
   const [busy, setBusy] = useState(false)
@@ -138,8 +230,8 @@ function FeedPanel({ ticker, feed, onAdd, onClear }) {
     catch (er) { setErr(er.message) } finally { setBusy(false); fileRef.current.value = '' }
   }
   return (
-    <section className="card feed">
-      <h3>News feed <span className="muted small">add any news, then re-run</span></h3>
+    <div className="feed">
+      <p className="muted small">Add any news or upload a document, then re-run. Items stay in this browser only.</p>
       <form onSubmit={submit} className="stack">
         <label className="sr-only" htmlFor="feed-title">Headline</label>
         <input id="feed-title" required maxLength={300} placeholder="Headline" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
@@ -180,10 +272,13 @@ function FeedPanel({ ticker, feed, onAdd, onClear }) {
               <li key={x.id}><b>{x.id}</b> {x.title} <span className="muted">· {x.source || 'no source'} · {x.ticker}</span></li>
             ))}
           </ul>
-          <button type="button" className="link" onClick={() => { setErr(''); onClear() }}>Clear feed</button>
+          <div className="row between">
+            <button type="button" className="link" onClick={() => { setErr(''); onClear() }}>Clear feed</button>
+            {canRerun && <button type="button" onClick={onRerun}>Re-run {ticker.replace('.NS', '')} with this news</button>}
+          </div>
         </>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -196,7 +291,7 @@ function Rejected({ items }) {
         {items.map((r) => {
           const s = STATUS[r.status] || { cls: 'amber', label: r.status, icon: '!' }
           return (
-            <li key={r.id} className={s.cls}>
+            <li key={r.id} id={'ev-' + r.id} tabIndex={-1} className={s.cls}>
               <div className="row between"><b><span aria-hidden="true">{s.icon} </span>{s.label} · {r.id}</b><span className="muted small">{r.source} · tier {r.tier}</span></div>
               <div className="rej-text">{r.text.slice(0, 220)}{r.text.length > 220 ? '…' : ''}</div>
               <div className="why">{r.reason}</div>
@@ -306,87 +401,65 @@ export default function App() {
       el?.focus({ preventScroll: true })
     }, 50)
   }
-  const f = res?.forecast
+
+  const [drawer, setDrawer] = useState(null) // 'feed' | 'how' | null
+  const closeDrawer = useCallback(() => setDrawer(null), [])
+  const picks = (
+    <div className="chips" role="group" aria-label="Quick picks">
+      {universe.map((t) => <button type="button" key={t} className="chip" disabled={loading} onClick={() => { setInput(t); run(t) }}>{t.replace('.NS', '')}</button>)}
+    </div>
+  )
 
   return (
     <div className="app">
       <a className="skip" href="#results">Skip to results</a>
-      <header>
-        <div className="brand">Satya</div>
+      <header className="topbar">
+        <div className="brand"><span className="logo" aria-hidden="true" />Satya</div>
+        <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); run() }}>
+          <label className="sr-only" htmlFor="ticker">NSE stock symbol</label>
+          <span className="search-icon" aria-hidden="true">⌕</span>
+          <input id="ticker" list="universe" autoComplete="off" maxLength={24} value={input} onChange={(e) => setInput(e.target.value)} placeholder="Search NSE stock, e.g. TCS" />
+          <datalist id="universe">{universe.map((t) => <option key={t} value={t} />)}</datalist>
+          <button disabled={loading}>{loading ? 'Running…' : res && res.ticker === ticker ? 'Re-run' : 'Analyse'}</button>
+        </form>
+        <div className="pills">
+          <button type="button" className="pill" onClick={() => setDrawer('feed')}>
+            <span className={'pill-top ' + (feed.length ? 'warn' : 'muted')}><span className="dot" aria-hidden="true" />News feed</span>
+            <span>{feed.length} item{feed.length === 1 ? '' : 's'} · add</span>
+          </button>
+          {res && (
+            <div className="pill static">
+              <span className="pill-top ok"><span className="dot" aria-hidden="true" />Last run</span>
+              <span>#{res.run_number} · {new Date(res.run_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+          )}
+          <button type="button" className="icon-btn" onClick={() => setDrawer('how')} aria-label="How Satya works">?</button>
+        </div>
       </header>
       <div className="disclaimer" role="note"><span aria-hidden="true">⚠️ </span>Educational research, not investment advice. Probabilities are not promises. No real trades are placed.</div>
+      {err && <div className="err banner" role="alert">{err}</div>}
 
-      <main>
-        <aside>
-          <section className="card">
-            <h2 className="h3">Analyse a stock</h2>
-            <form className="row gap" onSubmit={(e) => { e.preventDefault(); run() }}>
-              <label className="sr-only" htmlFor="ticker">NSE stock symbol</label>
-              <input id="ticker" autoComplete="off" maxLength={24} value={input} onChange={(e) => setInput(e.target.value)} placeholder="NSE symbol e.g. TCS" />
-              <button disabled={loading}>{loading ? 'Running…' : res && res.ticker === ticker ? 'Re-run' : 'Analyse'}</button>
-            </form>
-            <div className="chips" role="group" aria-label="Quick picks">
-              {universe.map((t) => <button type="button" key={t} className="chip" disabled={loading} onClick={() => { setInput(t); run(t) }}>{t.replace('.NS', '')}</button>)}
-            </div>
-            {err && <div className="err" role="alert">{err}</div>}
-          </section>
-          <FeedPanel ticker={ticker} feed={feed} onAdd={addFeed} onClear={() => saveFeed([])} />
-          <section className="card how">
-            <h3>How Satya works</h3>
-            <ol>
-              <li><b>Researcher</b> pulls live NSE prices, fundamentals, quarterly results and news.</li>
-              <li><b>Gatekeeper</b> (code, not AI) quarantines hidden instructions, flags hype and blocks unverified claims.</li>
-              <li><b>Bull, Bear & Skeptic</b> agents debate using only accepted evidence.</li>
-              <li><b>Citation checker</b> deletes any claim whose quote isn't in its source.</li>
-              <li><b>Judge</b> commits to a probability, blended with a statistical prior.</li>
-              <li><b>Risk manager</b> sizes a paper portfolio within hard limits and stress-tests it.</li>
-            </ol>
-          </section>
-        </aside>
-
+      <main className="layout">
         <div className="content" id="results" tabIndex={-1} aria-busy={loading} aria-live="polite">
           {!res && !loading && (
-            <section className="card hero">
+            <section className="glass panel hero">
               <h1>Signal in the noise.</h1>
               <p>Pick a stock. Five AI agents research it, argue about it, cite every claim and ignore rumours. Then they explain the result in plain words.</p>
               <button type="button" onClick={() => run()}>Analyse {input}</button>
+              {picks}
             </section>
           )}
-          {loading && <section className="card hero" role="status"><div className="spinner" aria-hidden="true" /> <p>Researching {input}: fetching data, screening sources, running the debate…</p></section>}
+          {loading && (
+            <section className="glass panel hero" role="status">
+              <div className="steps" aria-hidden="true"><span>Researching</span><span>Screening</span><span>Debating</span><span>Judging</span></div>
+              <p>Analysing {input}: fetching data, screening sources, running the debate…</p>
+            </section>
+          )}
 
           {res && !loading && (
             <>
               {res.change && <section className="card change"><h3><span aria-hidden="true">🔄 </span>What changed since run #{res.run_number - 1}</h3><p>{res.change}</p></section>}
-
-              <section className="card forecast">
-                <div className="row between wrap">
-                  <div>
-                    <div className="muted small">{res.meta.sector} · {res.meta.industry}</div>
-                    <h2>{res.meta.name} <span className="muted">{res.ticker}</span></h2>
-                    <div className="row gap small">
-                      <b>₹{res.price.last.toLocaleString('en-IN')}</b>
-                      <span className={res.price.r1m >= 0 ? 'pos' : 'neg'}>1m {signed(res.price.r1m)}</span>
-                      <span className={res.price.r3m >= 0 ? 'pos' : 'neg'}>3m {signed(res.price.r3m)}</span>
-                      <span className="muted">{res.price.idx_r3m != null ? `NIFTY 3m ${signed(res.price.idx_r3m)}` : 'NIFTY data unavailable'}{res.price.beta != null && ` · β ${res.price.beta.toFixed(2)}`} · vol {pct(res.price.vol)}</span>
-                    </div>
-                  </div>
-                  <Spark series={res.series} />
-                </div>
-                <div className="big-forecast">
-                  <div className={'prob ' + f.direction}>{pct(f.probability)}</div>
-                  <div>
-                    <div className="statement">{f.statement}</div>
-                    <div className="muted small">Direction: <b className={f.direction}>{f.direction}</b> · Judge {pct(f.llm_probability)} · Statistical prior {pct(f.statistical_prior)} · {f.blend}</div>
-                  </div>
-                </div>
-                <Gauge p={f.probability} />
-                {res.consistency_check && <div className="notes small"><span aria-hidden="true">🛡️ </span>Consistency check: {res.consistency_check}</div>}
-                <details>
-                  <summary>Statistical prior: how it was built</summary>
-                  <ul>{f.prior_components.map((c) => <li key={c.factor}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={open} />}</li>)}</ul>
-                </details>
-              </section>
-
+              <EvidenceFlow res={res} onOpen={open} />
               <Explainer ex={res.explanation} />
 
               <section className="card">
@@ -448,7 +521,32 @@ export default function App() {
           )}
           <footer className="muted small">{res?.disclaimer || 'Educational research only, not investment advice. Paper trading only.'} Data: Yahoo Finance via yfinance, Google News RSS.</footer>
         </div>
+
+        <aside className="verdict glass-strong panel" aria-label="Verdict">
+          {res && !loading ? <Verdict res={res} onOpen={open} /> : (
+            <div className="v-empty">
+              <h2 className="v-title">{loading ? 'Working on it…' : 'No stock yet'}</h2>
+              <p className="muted">{loading ? 'The verdict appears here when the run finishes.' : 'Search above or pick one to see the forecast, its reasons and the rumours Satya blocked.'}</p>
+              {!loading && picks}
+            </div>
+          )}
+        </aside>
       </main>
+
+      <Drawer title="News feed" open={drawer === 'feed'} onClose={closeDrawer}>
+        <FeedPanel ticker={ticker} feed={feed} onAdd={addFeed} onClear={() => saveFeed([])}
+          canRerun={!loading} onRerun={() => { setDrawer(null); run(ticker) }} />
+      </Drawer>
+      <Drawer title="How Satya works" open={drawer === 'how'} onClose={closeDrawer}>
+        <ol className="how">
+          <li><b>Researcher</b> pulls live NSE prices, fundamentals, quarterly results and news.</li>
+          <li><b>Gatekeeper</b> (code, not AI) quarantines hidden instructions, flags hype and blocks unverified claims.</li>
+          <li><b>Bull, Bear & Skeptic</b> agents debate using only accepted evidence.</li>
+          <li><b>Citation checker</b> deletes any claim whose quote isn't in its source.</li>
+          <li><b>Judge</b> commits to a probability, blended with a statistical prior.</li>
+          <li><b>Risk manager</b> sizes a paper portfolio within hard limits and stress-tests it.</li>
+        </ol>
+      </Drawer>
     </div>
   )
 }

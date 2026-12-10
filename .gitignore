@@ -7,3 +7,5 @@ node_modules/
 .DS_Store
 .vercel
 .env*
+# Third-party design reference: kept locally, never published
+docs/design/reference-frames.jpg
