@@ -101,10 +101,6 @@ h4 { margin: 16px 0 8px; font-size: 11px; color: var(--muted); text-transform: u
 .hero { text-align: center; padding: 64px 24px; }
 .hero p { color: var(--muted); max-width: 540px; margin: 0 auto 22px; line-height: 1.55; }
 .hero .chips { justify-content: center; }
-.steps { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-.steps span { padding: 6px 12px; border-radius: 99px; background: var(--inset); font-size: 12.5px; font-weight: 600; color: var(--muted); animation: step 4s infinite; }
-.steps span:nth-child(2) { animation-delay: 1s; } .steps span:nth-child(3) { animation-delay: 2s; } .steps span:nth-child(4) { animation-delay: 3s; }
-@keyframes step { 0%, 30%, 100% { background: var(--inset); color: var(--muted); } 10%, 22% { background: var(--sand); color: #2a2420; } }
 
 /* Evidence Flow */
 .panel-title { font-size: 28px; font-weight: 400; margin: 0; letter-spacing: -.01em; }
@@ -243,3 +239,23 @@ footer { text-align: center; padding: 10px; color: #3a312a !important; font-weig
 .calib-diag { stroke: var(--muted); stroke-dasharray: 3 3; }
 .calib-dot { fill: var(--sand); fill-opacity: .85; stroke: rgba(0,0,0,.3); }
 .calib-axis { fill: var(--muted); font-size: 9px; }
+
+/* Live progress (real steps streamed from the server) */
+.progress { padding: 28px 30px; }
+.progress-steps { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 4px; }
+.progress-steps li { display: grid; grid-template-columns: 28px 110px 1fr; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-card); transition: background .3s; }
+.progress-steps li.running { background: var(--inset); }
+.progress-steps li.waiting { opacity: .55; }
+.progress-steps li span.muted { overflow: hidden; text-overflow: ellipsis; }
+.step-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; border: 2px solid var(--edge); color: #1f2a22; }
+.done .step-dot { background: var(--ok); border-color: var(--ok); }
+.running .step-dot { border-color: var(--sand); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Trace pulse: once per result, from the verdict back to the evidence */
+.ribbon.trace { animation: ribbon-pulse 1.2s var(--ease-out) both; }
+@keyframes ribbon-pulse { 0% { opacity: .45; } 35% { opacity: 1; filter: brightness(1.5) drop-shadow(0 0 6px rgba(255,255,255,.7)); } 100% { opacity: .45; } }
+.node.trace .node-bar { animation: node-pulse 1.2s var(--ease-out) both; animation-delay: var(--delay); }
+@keyframes node-pulse { 35% { filter: brightness(1.6) drop-shadow(0 0 8px currentColor); } }
+.claim, .alert { transition: background .15s; border-radius: 8px; }
+.claim:hover { background: rgba(255,255,255,.04); }

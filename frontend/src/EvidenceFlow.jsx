@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 // One picture of the whole run: where each piece of evidence came from, what the Gatekeeper did with it,
 // who used it in the debate, and which way it pushed the forecast. Blocked items stop at the Gatekeeper.
@@ -96,10 +96,26 @@ function layout(links) {
 
 const tone = (t) => `var(--${t})`
 
-export default function EvidenceFlow({ res, onOpen }) {
+// The impact node that best explains the verdict: where the trace pulse starts.
+function verdictNode(nodes, direction) {
+  const want = direction === 'outperform' ? 'out:up' : direction === 'underperform' ? 'out:down' : null
+  const impact = nodes.filter((n) => n.col === 3 && n.id !== 'out:context')
+  return impact.find((n) => n.id === want) || impact.sort((a, b) => b.value - a.value)[0]
+}
+
+export default function EvidenceFlow({ res, onOpen, focus, setFocus }) {
   const flow = useMemo(() => buildFlow(res), [res])
   const { nodes, links } = useMemo(() => layout(flow.links), [flow])
-  const [focus, setFocus] = useState(null) // ids to light up, or null
+  // Once per result: a pulse runs from the verdict back through the evidence that produced it.
+  const [trace, setTrace] = useState(null)
+  useEffect(() => {
+    const start = verdictNode(nodes, res.forecast.direction)
+    if (!start) return undefined
+    setTrace(start.ids)
+    const t = setTimeout(() => setTrace(null), 2600)
+    return () => clearTimeout(t)
+  }, [nodes, res.forecast.direction])
+  const traced = (ids) => trace && [...ids].some((i) => trace.has(i))
   const blocked = res.rejected.length
 
   const describe = (n) => {
@@ -142,7 +158,8 @@ export default function EvidenceFlow({ res, onOpen }) {
               return (
                 <path key={i} d={`M${x0},${l.y0} C${xm},${l.y0} ${xm},${l.y1} ${x1},${l.y1}`}
                   stroke={`url(#fl${i})`} strokeWidth={l.w} fill="none"
-                  className={'ribbon' + (focus ? (on ? ' on' : ' dim') : '')}
+                  className={'ribbon' + (focus ? (on ? ' on' : ' dim') : '') + (!focus && traced(l.ids) ? ' trace' : '')}
+                  style={{ animationDelay: `${(2 - l.s.col) * 0.4}s` }}
                   onMouseEnter={() => setFocus(l.ids)} onMouseLeave={() => setFocus(null)} />
               )
             })}
@@ -153,7 +170,8 @@ export default function EvidenceFlow({ res, onOpen }) {
             const isBlocked = n.col === 1 && n.id !== 'gate:ACCEPTED'
             const labelRight = n.x + NODE_W + 8
             return (
-              <g key={n.id} className={'node' + (on ? ' on' : '') + (focus && !on ? ' dim' : '')} tabIndex={0} role="button"
+              <g key={n.id} className={'node' + (on ? ' on' : '') + (focus && !on ? ' dim' : '') + (!focus && traced(n.ids) ? ' trace' : '')}
+                style={{ '--delay': `${(3 - n.col) * 0.4}s` }} tabIndex={0} role="button"
                 aria-label={describe(n) + (isBlocked ? ', blocked before the debate' : '') + '. Press Enter to see the first item.'}
                 onMouseEnter={() => setFocus(n.ids)} onMouseLeave={() => setFocus(null)}
                 onFocus={() => setFocus(n.ids)} onBlur={() => setFocus(null)}

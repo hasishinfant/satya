@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 
 import EvidenceFlow from './EvidenceFlow'
 
@@ -8,6 +8,32 @@ const signed = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`
 const inr = (x) => '₹' + Math.round(x).toLocaleString('en-IN')
 // Defence in depth: the API already rejects non-http(s) URLs, but never render anything else as a link.
 const safeHref = (u) => { try { const p = new URL(u); return ['http:', 'https:'].includes(p.protocol) ? p.href : null } catch { return null } }
+
+// Streams the analysis as JSON lines ({type:"stage"} per real step, then {type:"result"}).
+// If the host buffers the stream, the stages simply arrive together with the result.
+async function analyzeStream(body, onStage) {
+  const r = await fetch(API + '/api/analyze/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  if (!r.ok || !r.body) {
+    const j = await r.json().catch(() => ({}))
+    throw new Error(j.detail || `Request failed (${r.status})`)
+  }
+  const reader = r.body.getReader(), dec = new TextDecoder()
+  let buf = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (value) buf += dec.decode(value, { stream: !done })
+    let nl
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1)
+      if (!line) continue
+      const e = JSON.parse(line)
+      if (e.type === 'stage') onStage(e)
+      else if (e.type === 'result') return e.data
+      else if (e.type === 'error') throw new Error(e.detail)
+    }
+    if (done) throw new Error('The connection closed before the analysis finished. Please try again.')
+  }
+}
 
 async function api(path, opts = {}) {
   const r = await fetch(API + path, {
@@ -50,6 +76,11 @@ function Drawer({ title, open, onClose, children }) {
   )
 }
 
+function AlertButton({ id, onOpen, children }) {
+  const link = useLink([id])
+  return <button type="button" className="alert" onClick={() => onOpen(id)} {...link}>{children}</button>
+}
+
 // Plain-word status for each metric, so colour is never the only signal.
 const level = {
   ret: (x) => (x >= 0 ? ['Up', 'ok'] : ['Down', 'bad']),
@@ -88,6 +119,7 @@ function Calibration({ c }) {
 
 function Verdict({ res, onOpen, calib }) {
   const f = res.forecast, p = res.price
+  const shown = useCountUp(f.probability)
   const worst = res.rejected.find((r) => ['QUARANTINED', 'COORDINATED'].includes(r.status)) || res.rejected[0]
   const rows = [
     ['1-month return', signed(p.r1m), level.ret(p.r1m)],
@@ -110,16 +142,17 @@ function Verdict({ res, onOpen, calib }) {
       <div className={'kpi ' + f.direction}>
         <div className="kpi-label"><span aria-hidden="true">⚡</span> Chance to beat NIFTY 50</div>
         <Spark series={res.series} />
-        <div className="kpi-num">{pct(f.probability)}</div>
+        <div className="kpi-num" aria-hidden="true">{pct(shown)}</div>
+        <span className="sr-only">{pct(f.probability)}</span>
       </div>
       <Gauge p={f.probability} />
       <p className="statement">{f.statement}</p>
 
       {worst && (
-        <button type="button" className="alert" onClick={() => onOpen(worst.id)}>
+        <AlertButton id={worst.id} onOpen={onOpen}>
           <span className="dot bad" aria-hidden="true" />
           <span className="alert-text">{(STATUS[worst.status]?.label || worst.status)} · {worst.id}: {worst.reason}</span>
-        </button>
+        </AlertButton>
       )}
 
       <table className="metrics">
@@ -137,7 +170,7 @@ function Verdict({ res, onOpen, calib }) {
         {res.consistency_check && <div className="warn-text"><span aria-hidden="true">🛡️ </span>Consistency check: {res.consistency_check}</div>}
         <details>
           <summary>How the statistical prior was built</summary>
-          <ul>{f.prior_components.map((c) => <li key={c.factor}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={onOpen} />}</li>)}</ul>
+          <ul>{f.prior_components.map((c) => <li key={c.factor} {...(c.evidence_id ? { tabIndex: -1 } : {})}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={onOpen} />}</li>)}</ul>
         </details>
       </div>
       <Calibration c={calib} />
@@ -183,9 +216,67 @@ function Cite({ id, onOpen }) {
   return <button type="button" className="cite" onClick={() => onOpen(id)} aria-label={`Show source passage ${id}`}>{id}</button>
 }
 
-function Claim({ c, onOpen }) {
+// Hovering or focusing anything that cites evidence lights that evidence's path in the Evidence Flow.
+const FocusCtx = createContext(() => {})
+function useLink(ids) {
+  const setFocus = useContext(FocusCtx)
+  const on = () => setFocus(new Set(ids.filter(Boolean)))
+  const off = () => setFocus(null)
+  return { onMouseEnter: on, onMouseLeave: off, onFocus: on, onBlur: off }
+}
+
+function useCountUp(target, ms = 650) {
+  const [v, setV] = useState(target)
+  const from = useRef(0.5)
+  useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setV(target); from.current = target; return undefined }
+    const a = from.current, t0 = performance.now()
+    let raf
+    const tick = (t) => {
+      const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3)
+      setV(a + (target - a) * e)
+      if (k < 1) raf = requestAnimationFrame(tick); else from.current = target
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [target, ms])
+  return v
+}
+
+const STEPS = [
+  ['research', 'Researching', (d) => d.items != null && `${d.items} items from ${d.sources} sources`],
+  ['screen', 'Screening', (d) => d.accepted != null && `${d.accepted} accepted${d.blocked?.length ? `, ${d.blocked.length} blocked (${d.blocked.map((b) => `${b.id} ${b.status.toLowerCase()}`).join(', ')})` : ', nothing blocked'}`],
+  ['debate', 'Debating', (d) => d.arguments ? (d.reused ? 'nothing new since last run, debate reused' : `Bull ${d.arguments.bull} · Bear ${d.arguments.bear} · Skeptic ${d.arguments.skeptic} verified claims${d.dropped ? `, ${d.dropped} dropped` : ''}`) : 'Bull, Bear and Skeptic are arguing'],
+  ['judge', 'Judging', (d) => d.probability != null && `Judge ${pct(d.llm_probability)} + statistical prior ${pct(d.prior)} → ${pct(d.probability)}`],
+  ['explain', 'Explaining', () => 'plain English and Hindi'],
+]
+
+function Progress({ ticker, stages }) {
   return (
-    <li className="claim">
+    <section className="glass panel progress" role="status" aria-live="polite">
+      <h2 className="panel-title">Analysing {ticker}</h2>
+      <ol className="progress-steps">
+        {STEPS.map(([key, label, detail]) => {
+          const st = stages[key]
+          const state = st?.status === 'done' ? 'done' : st ? 'running' : 'waiting'
+          return (
+            <li key={key} className={state}>
+              <span className="step-dot" aria-hidden="true">{state === 'done' ? '✓' : ''}</span>
+              <b>{label}</b>
+              <span className="muted">{(st && detail(st)) || (state === 'waiting' ? 'waiting' : 'working…')}</span>
+              <span className="sr-only">{state}</span>
+            </li>
+          )
+        })}
+      </ol>
+    </section>
+  )
+}
+
+function Claim({ c, onOpen }) {
+  const link = useLink([c.evidence_id])
+  return (
+    <li className="claim" {...link}>
       <span>{c.claim}</span> <Cite id={c.evidence_id} onOpen={onOpen} />
       <div className="quote">“{c.quote}” <span className="muted">· {c.source} · T{c.tier}{c.match !== 'exact' ? ' · near-exact' : ''}</span></div>
     </li>
@@ -389,6 +480,8 @@ export default function App() {
   const [feed, setFeed] = useState(() => store.get('feed', []))
   const [port, setPort] = useState(null)
   const [calib, setCalib] = useState(null)
+  const [stages, setStages] = useState({})
+  const [focus, setFocus] = useState(null) // evidence ids lit up in the flow
   const [openId, setOpenId] = useState(null)
 
   const saveFeed = (items) => { setFeed(items); store.set('feed', items) }
@@ -411,11 +504,11 @@ export default function App() {
   const run = async (t = input) => {
     const tk = t.trim().toUpperCase()
     if (!tk) return
-    setLoading(true); setErr(''); setTicker(tk.includes('.') ? tk : tk + '.NS')
+    setLoading(true); setErr(''); setStages({}); setTicker(tk.includes('.') ? tk : tk + '.NS')
     try {
       const memos = store.get('memos', {})
       const body = { ticker: tk, feed: store.get('feed', []), memo: memos[tk.includes('.') ? tk : tk + '.NS'] || null }
-      const d = await api('/api/analyze', { method: 'POST', body: JSON.stringify(body) })
+      const d = await analyzeStream(body, (e) => setStages((s) => ({ ...s, [e.stage]: e })))
       store.set('memos', { ...memos, [d.ticker]: d.memo })
       const positions = { ...store.get('positions', {}), [d.ticker]: d.position }
       store.set('positions', positions)
@@ -442,6 +535,7 @@ export default function App() {
   )
 
   return (
+    <FocusCtx.Provider value={setFocus}>
     <div className="app">
       <a className="skip" href="#results">Skip to results</a>
       <header className="topbar">
@@ -480,17 +574,12 @@ export default function App() {
               {picks}
             </section>
           )}
-          {loading && (
-            <section className="glass panel hero" role="status">
-              <div className="steps" aria-hidden="true"><span>Researching</span><span>Screening</span><span>Debating</span><span>Judging</span></div>
-              <p>Analysing {input}: fetching data, screening sources, running the debate…</p>
-            </section>
-          )}
+          {loading && <Progress ticker={input} stages={stages} />}
 
           {res && !loading && (
             <>
               {res.change && <section className="card change"><h3><span aria-hidden="true">🔄 </span>What changed since run #{res.run_number - 1}</h3><p>{res.change}</p></section>}
-              <EvidenceFlow res={res} onOpen={open} />
+              <EvidenceFlow res={res} onOpen={open} focus={focus} setFocus={setFocus} />
               <Explainer ex={res.explanation} />
 
               <section className="card">
@@ -579,5 +668,6 @@ export default function App() {
         </ol>
       </Drawer>
     </div>
+    </FocusCtx.Provider>
   )
 }

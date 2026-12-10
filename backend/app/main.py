@@ -12,16 +12,20 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
+import queue
 import re
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
 import pandas as pd
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -29,6 +33,8 @@ from starlette.concurrency import run_in_threadpool
 from . import agents, llm, risk
 from .pipeline import AnalysisError, run_analysis
 from .ratelimit import RateLimiter
+
+log = logging.getLogger("satya")
 
 app = FastAPI(title="Satya", docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
 
@@ -178,13 +184,45 @@ def calibration():
     return json.loads(CALIBRATION.read_text())
 
 
+def _feed(body: AnalyzeIn) -> list[dict]:
+    return [{"id": f.id, **_clean_item(f.title, f.body, f.source, f.url, f.ticker, f.added_at)} for f in body.feed]
+
+
 @app.post("/api/analyze", dependencies=[Depends(analyze_limit)])
 def analyze(body: AnalyzeIn):
-    feed = [{"id": f.id, **_clean_item(f.title, f.body, f.source, f.url, f.ticker, f.added_at)} for f in body.feed]
     try:
-        return run_analysis(normalize_ticker(body.ticker), feed=feed, memo=body.memo)
+        return run_analysis(normalize_ticker(body.ticker), feed=_feed(body), memo=body.memo)
     except AnalysisError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/analyze/stream", dependencies=[Depends(analyze_limit)])
+def analyze_stream(body: AnalyzeIn):
+    """Same analysis, streamed as JSON lines: one {"type":"stage"} per real step, then {"type":"result"}."""
+    ticker, feed = normalize_ticker(body.ticker), _feed(body)  # validation errors are normal HTTP errors
+    events: queue.Queue = queue.Queue()
+
+    def work() -> None:
+        try:
+            result = run_analysis(ticker, feed=feed, memo=body.memo,
+                                  progress=lambda stage, **d: events.put({"type": "stage", "stage": stage, **d}))
+            events.put({"type": "result", "data": result})
+        except AnalysisError as e:
+            events.put({"type": "error", "detail": str(e)})
+        except Exception:  # never leak internals into the stream
+            log.exception("streamed analysis failed")
+            events.put({"type": "error", "detail": "The analysis failed. Please try again."})
+        finally:
+            events.put(None)
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while (event := events.get()) is not None:
+            yield json.dumps(jsonable_encoder(event)) + "\n"
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/feed", dependencies=[Depends(write_limit)])

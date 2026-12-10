@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -116,15 +117,19 @@ def consistency_check(judgement: dict, previous: dict | None, prior: float, prev
             f"({d_prior * 100:+.1f} pp), so the judge's update was rejected and its previous view kept.")
 
 
-def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc):
+def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc, step=lambda *a, **k: None):
     """Run (or reuse) the debate and the judge. Returns (debate, verified, dropped, judgement, reused, consistency)."""
     fp = _fingerprint(accepted)
     cached = state.DEBATE_CACHE.get(run.ticker)
     reused = bool(run.online and cached and cached["fp"] == fp)
+    step("debate", status="running", reused=reused)
     debate_out = cached["debate"] if reused else agents.debate(meta, accepted, run.meter, run.online)
     verified, dropped = agents.verify_all(debate_out, by_id)
+    step("debate", status="done", reused=reused,
+         arguments={r: len(v) for r, v in verified.items()}, dropped=len(dropped))
     if reused:
         return debate_out, verified, dropped, cached["judge"], True, None
+    step("judge", status="running")
 
     previous = prev.get("judge") if prev and new_acc and run.online else None
     judgement = agents.judge(meta, accepted, verified, prior, comps, run.meter, run.online,
@@ -144,7 +149,17 @@ def _forecast(ticker: str, judgement: dict, prior: float, comps: list) -> dict:
             "blend": "final = 50% judge + 50% statistical prior, clamped to 20-80%"}
 
 
-def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None = None) -> dict:
+Progress = Callable[..., None]
+
+
+def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None = None,
+                 progress: Progress | None = None) -> dict:
+    """Full research run. `progress(stage, **details)` is called as each real step finishes (for streaming)."""
+    def step(stage: str, **details) -> None:
+        if progress:
+            progress(stage, **details)
+
+    step("research", status="running")
     try:
         res = data.research(ticker)
     except Exception as e:  # yfinance raises many types; surface one clean error
@@ -153,7 +168,12 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     run = Run(ticker=meta["ticker"], online=llm.available())
     evidence = [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker, feed or [])
 
+    step("research", status="done", items=len(evidence), name=meta["name"],
+         sources=len({e["source"] for e in evidence}))
+    step("screen", status="running")
     accepted, rejected = _screen(run, meta, evidence)
+    step("screen", status="done", accepted=len(accepted),
+         blocked=[{"id": r["id"], "status": r["status"]} for r in rejected])
     by_id = {e["id"]: e for e in accepted}
     prior, comps = agents.quant_prior(stats, meta["sector"], accepted)
 
@@ -161,10 +181,13 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     new_acc, new_rej = _new_user_items(accepted, prev), _new_user_items(rejected, prev)
 
     debate_out, verified, dropped, judgement, reused, consistency = _debate_and_judge(
-        run, meta, accepted, by_id, prior, comps, prev, new_acc)
+        run, meta, accepted, by_id, prior, comps, prev, new_acc, step)
     drivers, d_drop = citations.verify(judgement.get("key_drivers", []), by_id)
     dropped += [{**b, "agent": "judge"} for b in d_drop]
     forecast = _forecast(run.ticker, judgement, prior, comps)
+    step("judge", status="done", probability=forecast["probability"], llm_probability=forecast["llm_probability"],
+         prior=prior, reused=reused)
+    step("explain", status="running")
 
     change = agents.change_explanation(prev["forecast"] if prev else None, forecast, new_acc, new_rej,
                                        run.meter, run.online)

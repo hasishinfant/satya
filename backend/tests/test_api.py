@@ -1,4 +1,6 @@
 """API tests: security hardening and the live-judging Market Shock flow (offline)."""
+import json
+
 import pytest
 
 from app import main
@@ -167,3 +169,16 @@ def test_calibration_is_published_and_held_out(client):
     assert "TEST" in c["split"] and c["forecasts"] > 500
     assert c["period"][0] > c["train"]["period"][1]  # scored only on dates after the ones used to choose the rule
     assert sum(b["n"] for b in c["bins"]) == c["forecasts"]
+
+
+def test_streamed_analysis_reports_each_step_then_the_result(client):
+    r = client.post("/api/analyze/stream", json={"ticker": "TEST"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/x-ndjson")
+    events = [json.loads(line) for line in r.text.splitlines() if line]
+    done = [e["stage"] for e in events if e["type"] == "stage" and e["status"] == "done"]
+    assert done == ["research", "screen", "debate", "judge"]
+    assert events[-1]["type"] == "result" and events[-1]["data"]["ticker"] == "TEST.NS"
+
+
+def test_streamed_analysis_validates_before_streaming(client):
+    assert client.post("/api/analyze/stream", json={"ticker": "../../etc"}).status_code == 400
