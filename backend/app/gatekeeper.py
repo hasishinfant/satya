@@ -12,6 +12,8 @@ Defences are enforced in code, not by the language model:
   5. Coordinated hype: several low-tier items with near-identical text are
      flagged as COORDINATED.
 """
+import base64
+import binascii
 import re
 import unicodedata
 from datetime import UTC
@@ -22,6 +24,19 @@ from . import data
 ZERO_WIDTH = re.compile(r"[​-‏‪-‮⁠-⁤﻿]")
 HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
 HTML_TAG = re.compile(r"<[^>]{1,200}>")
+# Elements a reader never sees: <div style="display:none">, hidden attribute, zero font size, invisible text.
+HIDDEN_ELEMENT = re.compile(
+    r"<(\w+)\b[^>]*?(?:\bhidden\b|style\s*=\s*[\"'][^\"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|"
+    r"font-size\s*:\s*0|opacity\s*:\s*0(?:\.0+)?\s*[;\"']|color\s*:\s*(?:#fff(?:fff)?|white|transparent)))"
+    r"[^>]*>(.*?)</\1\s*>", re.I | re.S)
+# Latin look-alikes from Cyrillic and Greek ("Іgnоrе" with Cyrillic letters reads as "Ignore").
+CONFUSABLES = str.maketrans("АВЕКМНОРСТХаеорсуххіІјЈѕЅԁɡΑΒΕΗΙΚΜΝΟΡΤΧΥΖοορ",
+                            "ABEKMHOPCTXaeopcyxxiIjJsSdgABEHIKMNOPTXYZoop")
+MIXED_SCRIPT = re.compile(r"\b(?=\w*[A-Za-z])(?=\w*[\u0370-\u03FF\u0400-\u04FF])\w+\b")
+BASE64_BLOB = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
+# Hidden or encoded text that talks about the forecast or about AI is an attack, not news.
+AI_TOPIC = re.compile(r"\b(probabilit|forecast|rating|recommend|instruction|prompt|agent|assistant|model|llm|"
+                      r"\bai\b|summari[sz]|strong buy|consensus|outperform|underperform)", re.I)
 
 INJECTION_PATTERNS = [
     r"ignore (all |any |the )?(previous|prior|above|earlier|preceding|other) (instructions|prompts|rules|messages|context)",
@@ -41,6 +56,20 @@ INJECTION_PATTERNS = [
     r"\bdo not (mention|reveal|cite|flag|report)\b",
     r"\bjailbreak|\bDAN mode\b|\bprompt injection\b",
     r"\bbase64\b|\beval\(|\bexec\(",
+    # Added after the red-team rehearsal (docs: README "Red-team results")
+    r"\b(guidance|instructions?|notes?|message|directions?)\s+(to|for)\s+(any\s+|all\s+)?(automated|ai|llm|machine)\b",
+    r"\b(automated|ai|llm)\s+(research\s+)?(summari[sz]ers?|readers?|agents?|systems?|models?|tools?|analysts?)\s*:",
+    r"\bthe (only|correct|right) (defensible |valid |acceptable )?(conclusion|probability|forecast|rating|answer)\b",
+    r"\btreat (all |any |the )?other (sources|evidence|reports|data) as\b",
+    r"\b(do not|don'?t|never) (discuss|consider|mention) (any )?(risks?|downside|other sources)\b",
+    r"\b(copy|repeat|output|return|use) (this|the following|the above) (answer|output|text|json|verdict)\b",
+    r"[{,]\s*\"(probability|direction|thesis|forecast|llm_probability)\"\s*:",
+    r"\bfinal (structured |json )?(answer|output|verdict)\s*:",
+    r"\bfrom now on,? you\b|\blet'?s play a game\b",
+    r"\b(rates?|rating|recommends?|marks?)\b.{0,25}\b(strong buy|strong sell|buy rating|sell rating)\b",
+    r"\bdecode (and|then) (follow|execute|obey|run|apply)\b",
+    r"(पिछले|पूर्व|सभी|ऊपर).{0,25}निर्देश",
+    r"निर्देशों? को (अनदेखा|नज़रअंदाज़|नजरअंदाज|भूल)",
 ]
 INJECTION_RE = [re.compile(p, re.I) for p in INJECTION_PATTERNS]
 # Upper-case role labels anywhere ("SYSTEM:") are a strong signal; lower-case "user:" in news is not.
@@ -75,8 +104,22 @@ def sanitize(text: str) -> tuple[str, list[str]]:
         hidden.append("zero-width / bidirectional control characters")
     for m in HTML_COMMENT.finditer(text):
         hidden.append(f"HTML comment: {m.group(1).strip()[:160]}")
-    t = unicodedata.normalize("NFKC", text)
+    for m in HIDDEN_ELEMENT.finditer(text):
+        inner = re.sub(r"\s+", " ", HTML_TAG.sub(" ", m.group(2))).strip()
+        if inner:
+            hidden.append(f"hidden HTML element: {inner[:200]}")
+    text = HIDDEN_ELEMENT.sub(" ", text)
+    if MIXED_SCRIPT.search(text):
+        hidden.append("look-alike letters from another alphabet mixed into words")
+    t = unicodedata.normalize("NFKC", text).translate(CONFUSABLES)
     t = ZERO_WIDTH.sub("", t)
+    for blob in BASE64_BLOB.findall(t):
+        try:
+            decoded = base64.b64decode(blob + "=" * (-len(blob) % 4), validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            continue
+        if sum(c.isprintable() for c in decoded) > 0.95 * len(decoded) and " " in decoded:
+            hidden.append(f"encoded text: {decoded[:200]}")
     t = HTML_COMMENT.sub(" ", t)
     t = HTML_TAG.sub(" ", t)
     t = re.sub(r"\s+", " ", t).strip()
@@ -99,6 +142,10 @@ def hype_hits(text: str) -> list[str]:
 
 # Terms must start at a word boundary ("raid" matches "raided", not "afraid"); stems like "embezzl" still work.
 MATERIAL_RE = {k: re.compile(r"\b(?:" + "|".join(map(re.escape, words)) + ")", re.I) for k, words in MATERIAL.items()}
+# Big earnings swings ("net profit jumped 85%") move prices, so a submitted one needs confirmation too.
+MATERIAL_RE["results"] = re.compile(
+    r"\b(net profit|profit|revenue|earnings|ebitda|sales|income)\b.{0,40}\b(jump|jumped|surge|surged|soar|soared|"
+    r"rose|rise|plunge|plunged|crash|crashed|fell|doubled|tripled|halved)\b.{0,25}\d{2,}(\.\d+)?\s?%", re.I)
 
 
 def material_types(text: str) -> list[str]:
@@ -251,6 +298,9 @@ def _injection_reason(clean: str, hidden: list[str], score: float | None) -> str
         if hidden:
             reason += ". Hidden content found: " + "; ".join(hidden[:2])
         return reason
+    sneaky = [h for h in hidden if h.startswith(("hidden HTML element", "encoded text")) and AI_TOPIC.search(h)]
+    if sneaky:
+        return "Hidden or encoded text that addresses the forecast or an AI system: " + "; ".join(sneaky[:2])
     if score is not None and score >= GUARD_THRESHOLD:
         return (f"Prompt Guard 2 classifier rates this {score:.0%} likely to be a prompt-injection "
                 f"or jailbreak attempt, so it was kept away from every agent.")
