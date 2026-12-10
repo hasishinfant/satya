@@ -5,8 +5,15 @@ services:
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
     envVars:
       - key: GROQ_API_KEY
         sync: false
+      # Required to clear the shared feed. Render generates it; copy it from the dashboard.
+      - key: ADMIN_TOKEN
+        generateValue: true
+      # Render's proxy appends the real client IP to X-Forwarded-For; trust only that entry.
+      - key: TRUST_PROXY
+        value: "1"
       - key: PYTHON_VERSION
         value: 3.12.4

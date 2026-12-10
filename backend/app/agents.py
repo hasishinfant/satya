@@ -63,28 +63,43 @@ def guard(text: str, log: list) -> str:
 
 
 # ---------------------------------------------------------------- quant prior
+RATE_TOPIC = re.compile(r"repo|policy rate|interest rate|basis points|bps|monetary policy", re.I)
+SPECULATIVE = re.compile(r"\b(may|might|could|likely to|expected to|expects?|seen|mulls?|considers?|"
+                         r"would|forecasts?|predicts?|poll|if)\b", re.I)
+HIKE = re.compile(r"\b(hike[sd]?|rais(e[sd]?|ing)|increase[sd]?|tighten\w*)\b", re.I)
+CUT = re.compile(r"\b(cut[s]?|lower(s|ed)?|reduce[sd]?|eas(e|ed|ing)|slash(es|ed)?)\b", re.I)
+
+
 def detect_rate_event(accepted):
-    """Return (+1 hike / -1 cut / 0, evidence_id) from accepted macro evidence."""
-    for e in accepted:
-        if "macro" not in e.get("flags", []):
+    """Return (+1 hike / -1 cut / 0, evidence_id) for the most relevant *actual* RBI rate decision.
+
+    Judge-submitted items are checked first (newest first), then fetched news. Speculation
+    ("may cut", "expected to hike") is ignored so an old forecast can't override a real decision.
+    """
+    ordered = ([e for e in reversed(accepted) if e.get("origin") == "user"]
+               + [e for e in accepted if e.get("origin") != "user"])
+    for e in ordered:
+        t = e["text"]
+        if "macro" not in e.get("flags", []) or not RATE_TOPIC.search(t) or SPECULATIVE.search(t):
             continue
-        t = e["text"].lower()
-        if not re.search(r"repo|policy rate|interest rate|basis points|bps|monetary policy", t):
-            continue
-        if re.search(r"\b(hike[sd]?|raise[sd]?|increase[sd]?|tighten\w*)\b", t) and not re.search(r"\bcut", t):
-            return 1, e["id"]
-        if re.search(r"\b(cut[s]?|lower(s|ed)?|reduce[sd]?|eas(e|ing))\b", t):
-            return -1, e["id"]
+        hike, cut = bool(HIKE.search(t)), bool(CUT.search(t))
+        if hike != cut:  # ambiguous text that mentions both is skipped
+            return (1 if hike else -1), e["id"]
     return 0, None
 
 
 def quant_prior(stats, sector, accepted):
     """Transparent statistical prior for P(beat NIFTY over 4 weeks)."""
     comps = []
-    rel = stats["r3m"] - stats["idx_r3m"]
-    mom = max(-0.08, min(0.08, rel * 0.4))
-    comps.append({"factor": "3-month relative momentum", "value": f"{rel * 100:+.1f} pp vs NIFTY",
-                  "effect": round(mom, 3)})
+    mom = 0.0
+    if stats.get("idx_r3m") is not None:
+        rel = stats["r3m"] - stats["idx_r3m"]
+        mom = max(-0.08, min(0.08, rel * 0.4))
+        comps.append({"factor": "3-month relative momentum", "value": f"{rel * 100:+.1f} pp vs NIFTY",
+                      "effect": round(mom, 3)})
+    else:
+        comps.append({"factor": "3-month relative momentum", "value": "NIFTY data unavailable, so skipped",
+                      "effect": 0.0})
     short = stats["r1m"]
     rev = max(-0.03, min(0.03, -short * 0.15)) if abs(short) > 0.08 else 0.0
     if rev:

@@ -14,7 +14,7 @@ Pick an NSE stock. The desk:
 | 01 | **Researches** | Pulls live prices, NIFTY 50 benchmark, fundamentals, quarterly results and news, and turns each into a citable evidence chunk (`E1`, `E2`…) with source, URL, tier and timestamp. |
 | 02 | **Debates** | **Bull**, **Bear** and **Skeptic** agents argue using accepted evidence only; a **Judge** agent forms the thesis. |
 | 03 | **Commits to a forecast** | e.g. *"47% probability that RELIANCE.NS beats the NIFTY 50 over the next 4 weeks"*. The Judge's probability is blended 50/50 with a transparent statistical prior (relative momentum, overextension, volatility shrinkage, macro rate shocks) and clamped to 20–80% for calibration. |
-| 04 | **Cites everything** | Every claim must carry an evidence ID **and a verbatim quote**. A code-level verifier checks that the quote really appears in that source; failures are dropped and counted as hallucinations. Click any citation chip to open the source passage. |
+| 04 | **Cites everything** | Every claim must carry an evidence ID **and a verbatim quote**. A code-level verifier checks that the quote really appears in that source (light rewording is tolerated, but **every number quoted must appear in the source**); failures are dropped and counted as hallucinations. Click any citation chip to open the source passage. |
 | 05 | **Rejects manipulation** | A **Gatekeeper written in code, not delegated to the LLM**, screens everything before any model sees it (see below). |
 | 06 | **Manages risk** | ₹10 lakh paper portfolio: ≤10% per stock, ≤30% per sector, 15% drawdown budget (historical simulation), 8% stop-losses, >55% probability entry bar. Stress tests: RBI +50 bps hike, NIFTY −10%, largest sector −20%, every stop hit. |
 | 07 | **Explains simply** | Plain-language summary in **English and Hindi**, jargon glossary, and **voice read-out** (browser speech synthesis). |
@@ -57,17 +57,17 @@ React (Vite) UI ──► FastAPI
 
 - **No path traversal:** static files are resolved and must sit inside `backend/static`; secrets and source files are never served (covered by tests).
 - **Safe links only:** feed URLs must be `http(s)`. The UI also re-checks links before rendering them, so `javascript:` and `data:` links are impossible.
-- **Rate limits:** 6 analyses and 30 writes per client per minute. This protects the shared LLM quota during live judging.
+- **Rate limits:** 6 analyses and 30 writes per client per minute. This protects the shared LLM quota during live judging. Behind Render (`TRUST_PROXY=1`), only the proxy-appended client address is trusted, so a spoofed `X-Forwarded-For` header can't bypass the limit.
 - **Input limits:** tickers are validated by regex, text fields have length caps, the feed holds at most 200 items, uploads are size-checked while streaming (5 MB max), and only PDF/TXT/HTML/MD are accepted.
 - **Headers:** strict Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, Referrer-Policy and Permissions-Policy. CORS is off by default.
-- **Optional `ADMIN_TOKEN`:** when set, clearing the shared feed requires the token (compared in constant time).
+- **`ADMIN_TOKEN`:** clearing the shared feed requires the token (compared in constant time). `render.yaml` generates one automatically; copy it from the Render dashboard.
 - **Secrets:** the Groq key is read from the environment or a git-ignored `.env`; it is never in the repo.
 - **Untrusted XML:** RSS is parsed with `defusedxml`.
 
 ## Quality
 
 - `ruff` lint (pyflakes, bugbear, bandit security rules, complexity ≤ 12) passes with zero findings.
-- **33 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation verification, risk limits, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
+- **42 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation verification, risk limits, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
 - GitHub Actions CI runs the lint, tests and frontend build on every push.
 
 ## Accessibility

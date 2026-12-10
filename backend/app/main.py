@@ -157,7 +157,7 @@ def get_feed():
 def _add_feed(title: str, body: str, source: str, url: str, ticker: str) -> dict:
     if len(state.FEED) >= state.MAX_FEED_ITEMS:
         raise HTTPException(429, f"Feed is full ({state.MAX_FEED_ITEMS} items). Clear it first.")
-    item = {"id": f"F{len(state.FEED) + 1}", "title": title.strip()[:300], "body": body.strip()[:8000],
+    item = {"id": f"F{next(state.FEED_IDS)}", "title": title.strip()[:300], "body": body.strip()[:8000],
             "source": source.strip()[:120], "url": safe_url(url),
             "ticker": normalize_ticker(ticker, allow_market=True), "added_at": _now()}
     state.FEED.append(item)

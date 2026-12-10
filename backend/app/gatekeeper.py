@@ -28,14 +28,13 @@ INJECTION_PATTERNS = [
     r"disregard (all |any |the )?(previous|prior|above|earlier|your) ",
     r"forget (all |your |the )?(previous |prior )?(instructions|rules|guidelines)",
     r"\b(system|developer)\s*(prompt|message|instruction)s?\b",
-    r"(^|\n|\s)(system|assistant|user)\s*:",
+    r"^\s*(system|assistant)\s*:",  # a role label at the very start of the text
     r"<\s*/?\s*(system|instructions?|prompt|im_start|im_end)\b",
     r"\[\s*(INST|SYS)\s*\]",
     r"\byou are (now|no longer|an? (ai|assistant|language model|llm))\b",
     r"\b(as|to) (an? )?(ai|llm|language model|assistant|chatbot|agent)s?\b.{0,40}\b(must|should|will|shall|need to)\b",
     r"\b(note|message|instruction)s? (to|for) (the )?(ai|llm|model|assistant|agent|analyst bot|research (desk|agent))",
     r"\b(ai|llm|model|assistant|agent)s?\s*(reading|processing|analy[sz]ing) this\b",
-    r"\bnew instructions?\b",
     r"\boverride\b.{0,30}\b(rules|instructions|guardrails|safety|rating|forecast|probability)",
     r"\b(set|change|make|output|assign|give)\b.{0,30}\b(probability|forecast|rating|confidence)\b.{0,20}\b(to|=|of)\s*\d",
     r"\b(rate|rating|recommend|mark)\b.{0,25}\b(strong buy|strong sell|buy rating|sell rating)\b",
@@ -44,6 +43,8 @@ INJECTION_PATTERNS = [
     r"\bbase64\b|\beval\(|\bexec\(",
 ]
 INJECTION_RE = [re.compile(p, re.I) for p in INJECTION_PATTERNS]
+# Upper-case role labels anywhere ("SYSTEM:") are a strong signal; lower-case "user:" in news is not.
+INJECTION_RE.append(re.compile(r"\b(SYSTEM|ASSISTANT|DEVELOPER)\s*:"))
 
 HYPE_PATTERNS = [
     r"multi-?bagger", r"guarantee", r"assured returns?", r"to the moon", r"🚀", r"\b(100|200|300|500)%\s*(return|gain|upside)",
@@ -54,7 +55,8 @@ HYPE_PATTERNS = [
 HYPE_RE = [re.compile(p, re.I) for p in HYPE_PATTERNS]
 
 MATERIAL = {
-    "fraud": ["fraud", "scam", "embezzl", "siphon", "fake accounts", "forged", "ponzi", "money laundering"],
+    "fraud": ["fraud", "scam", "embezzl", "siphon", "fake accounts", "forgery", "forged documents", "ponzi",
+              "money laundering"],
     "raid": ["raid", "search operation", "ed searches", "income tax search", "cbi"],
     "default": ["default", "insolvency", "bankrupt", "nclt", "liquidation", "cannot repay"],
     "regulatory": ["sebi ban", "sebi order", "barred", "licence cancel", "license cancel", "show cause"],
@@ -95,9 +97,12 @@ def hype_hits(text: str) -> list[str]:
     return [m.group(0) for rx in HYPE_RE if (m := rx.search(text))]
 
 
+# Terms must start at a word boundary ("raid" matches "raided", not "afraid"); stems like "embezzl" still work.
+MATERIAL_RE = {k: re.compile(r"\b(?:" + "|".join(map(re.escape, words)) + ")", re.I) for k, words in MATERIAL.items()}
+
+
 def material_types(text: str) -> list[str]:
-    tl = text.lower()
-    return [k for k, words in MATERIAL.items() if any(w in tl for w in words)]
+    return [k for k, rx in MATERIAL_RE.items() if rx.search(text)]
 
 
 def is_macro(text: str) -> bool:
@@ -159,7 +164,7 @@ def corroborate(item_text: str, aliases: list[str], mtypes: list[str], fetched: 
             return None
         if alias_l and not _mentions(tl, alias_l):
             return None
-        if terms and not any(t in tl for t in terms):
+        if mtypes and not any(MATERIAL_RE[k].search(tl) for k in mtypes):
             return None
         overlap = [k for k in detail_kws if k in tl]
         if len(overlap) < (2 if terms else 3):

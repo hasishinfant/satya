@@ -117,3 +117,33 @@ def test_portfolio_respects_limits(client):
     assert p["paper_only"] is True
     assert all(pos["weight"] <= p["limits"]["max_position"] + 1e-9 for pos in p["positions"])
     assert len(p["stress_tests"]) == 4
+
+
+# ---------------------------------------------------------------- audit fixes
+def test_spoofed_forwarded_for_cannot_bypass_rate_limit(client, monkeypatch):
+    monkeypatch.setenv("TRUST_PROXY", "1")
+    codes = [client.post("/api/analyze", json={"ticker": "TEST"},
+                         headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7"}).status_code for i in range(8)]
+    assert codes[6] == 429  # the trusted (last) address is the same every time
+
+
+def test_forwarded_for_ignored_without_trusted_proxy(client):
+    codes = [client.post("/api/analyze", json={"ticker": "TEST"},
+                         headers={"X-Forwarded-For": f"10.0.0.{i}"}).status_code for i in range(8)]
+    assert codes[6] == 429
+
+
+def test_feed_ids_never_repeat_after_clear(client):
+    assert client.post("/api/feed", json={"title": "a"}).json()["id"] == "F1"
+    client.delete("/api/feed")
+    assert client.post("/api/feed", json={"title": "b"}).json()["id"] == "F2"
+
+
+def test_new_item_after_clear_is_reported_as_new(client):
+    client.post("/api/feed", json={"title": "RBI raises repo rate by 50 basis points", "source": "RBI", "ticker": "MARKET"})
+    client.post("/api/analyze", json={"ticker": "TEST"})
+    client.delete("/api/feed")
+    client.post("/api/feed", json={"title": "RBI raises repo rate by another 25 basis points", "source": "RBI",
+                                   "ticker": "MARKET"})
+    res = client.post("/api/analyze", json={"ticker": "TEST"}).json()
+    assert "F2" in (res["change"] or "")

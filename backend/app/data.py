@@ -81,15 +81,16 @@ def _price_stats(hist, idx_hist):
         "series": [round(float(v), 2) for v in close.iloc[-120:]],
         "returns": rets,
     }
-    beta = 1.0
-    i3m = 0.0
+    # None means "unknown": never publish a placeholder as if it were a measured fact.
+    beta = i3m = None
     if idx_hist is not None and len(idx_hist) > 30:
         ic = idx_hist["Close"].dropna()
         irets = ic.pct_change().dropna()
         joined = rets.to_frame("s").join(irets.to_frame("i"), how="inner").dropna()
         if len(joined) > 30 and joined["i"].var() > 0:
             beta = float(joined["s"].cov(joined["i"]) / joined["i"].var())
-        i3m = float(ic.iloc[-1] / ic.iloc[-63] - 1) if len(ic) > 63 else 0.0
+        if len(ic) > 63:
+            i3m = float(ic.iloc[-1] / ic.iloc[-63] - 1)
     stats["beta"] = beta
     stats["idx_r3m"] = i3m
     return stats
@@ -272,13 +273,15 @@ def research(ticker: str) -> dict:
            f"{name} ({ticker}) last closed at ₹{st['last']:,.2f} on {st['last_date']}. "
            f"Its 1-month return is {_pct(st['r1m'])}, 3-month return is {_pct(st['r3m'])} "
            f"and 6-month return is {_pct(st['r6m'])}.", tier=1)
-    ev.add("benchmark", "Yahoo Finance (NIFTY 50 index data)", "https://finance.yahoo.com/quote/%5ENSEI",
-           f"Over the same 3 months the NIFTY 50 index returned {_pct(st['idx_r3m'])}, so {ticker} "
-           f"{'outperformed' if st['r3m'] > st['idx_r3m'] else 'underperformed'} the index by "
-           f"{abs(st['r3m'] - st['idx_r3m']) * 100:.1f} percentage points.", tier=1)
+    if st["idx_r3m"] is not None:
+        ev.add("benchmark", "Yahoo Finance (NIFTY 50 index data)", "https://finance.yahoo.com/quote/%5ENSEI",
+               f"Over the same 3 months the NIFTY 50 index returned {_pct(st['idx_r3m'])}, so {ticker} "
+               f"{'outperformed' if st['r3m'] > st['idx_r3m'] else 'underperformed'} the index by "
+               f"{abs(st['r3m'] - st['idx_r3m']) * 100:.1f} percentage points.", tier=1)
+    beta_txt = f", and the beta to NIFTY 50 is {st['beta']:.2f}" if st["beta"] is not None else ""
     ev.add("risk", "Yahoo Finance (derived from daily prices)", yurl,
            f"Annualised volatility over 6 months is {st['vol'] * 100:.1f}%, the maximum drawdown in that "
-           f"period was {st['mdd'] * 100:.1f}%, and the beta to NIFTY 50 is {st['beta']:.2f}. "
+           f"period was {st['mdd'] * 100:.1f}%{beta_txt}. "
            f"The 6-month range is ₹{st['lo']:,.2f} to ₹{st['hi']:,.2f}.", tier=1)
     if text := _fundamentals_text(info, name, sector):
         ev.add("fundamentals", "Yahoo Finance (fundamentals)", yurl + "/key-statistics", text, tier=1)

@@ -364,7 +364,7 @@ export default function App() {
                       <b>₹{res.price.last.toLocaleString('en-IN')}</b>
                       <span className={res.price.r1m >= 0 ? 'pos' : 'neg'}>1m {signed(res.price.r1m)}</span>
                       <span className={res.price.r3m >= 0 ? 'pos' : 'neg'}>3m {signed(res.price.r3m)}</span>
-                      <span className="muted">NIFTY 3m {signed(res.price.idx_r3m)} · β {res.price.beta.toFixed(2)} · vol {pct(res.price.vol)}</span>
+                      <span className="muted">{res.price.idx_r3m != null ? `NIFTY 3m ${signed(res.price.idx_r3m)}` : 'NIFTY data unavailable'}{res.price.beta != null && ` · β ${res.price.beta.toFixed(2)}`} · vol {pct(res.price.vol)}</span>
                     </div>
                   </div>
                   <Spark series={res.series} />

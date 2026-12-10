@@ -11,6 +11,13 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w%₹.+\-' ]", " ", s)).strip()
 
 
+NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _numbers(s: str) -> set[str]:
+    return {n.replace(",", "") for n in NUM.findall(s)}
+
+
 def locate(quote: str, text: str):
     """Return (match_type, start, end) of quote inside text, or None."""
     q, t = _norm(quote).rstrip(" .,;:"), _norm(text)
@@ -24,7 +31,8 @@ def locate(quote: str, text: str):
     if m.size >= max(12, int(len(q) * 0.6)):
         start = max(0, m.a - m.b)
         window = t[start:start + len(q) + 10]
-        if SequenceMatcher(None, window, q, autojunk=False).ratio() >= 0.85:
+        # Wording may differ slightly, numbers may not: every number quoted must be in the source.
+        if SequenceMatcher(None, window, q, autojunk=False).ratio() >= 0.85 and _numbers(q) <= _numbers(t):
             return ("near-exact", start, start + len(q))
     return None
 

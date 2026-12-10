@@ -174,6 +174,7 @@ def run_analysis(ticker: str) -> dict:
                     "prior": prior, "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis}})
     del history[:-state.MAX_HISTORY_PER_TICKER]
     state.PORTFOLIO_INPUTS[run.ticker] = {"prob": forecast["probability"], "direction": forecast["direction"],
-                                          "sector": meta["sector"], "vol": stats["vol"], "beta": stats["beta"],
+                                          "sector": meta["sector"], "vol": stats["vol"],
+                                          "beta": stats["beta"] if stats["beta"] is not None else 1.0,
                                           "returns": res["returns"], "price": stats["last"]}
     return result

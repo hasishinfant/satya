@@ -1,4 +1,6 @@
 """Shared fixtures: an offline app (no network, no LLM) with fake market data."""
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -34,6 +36,8 @@ def client(monkeypatch):
     monkeypatch.delenv("ADMIN_TOKEN", raising=False)
     for store in (state.FEED, state.RUNS, state.PORTFOLIO_INPUTS, state.DEBATE_CACHE):
         store.clear()
+    monkeypatch.setattr(state, "FEED_IDS", itertools.count(1))
+    monkeypatch.delenv("TRUST_PROXY", raising=False)
     main.analyze_limit.reset()
     main.write_limit.reset()
     return TestClient(main.app)
