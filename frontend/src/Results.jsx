@@ -20,7 +20,7 @@ export function Results({ res, onOpen: open, openId }) {
       <section className="debate">
         {['bull', 'bear', 'skeptic'].map((r) => (
           <div key={r} className={'card agent ' + r}>
-            <h3><span aria-hidden="true">{r === 'bull' ? '🐂 ' : r === 'bear' ? '🐻 ' : '🔍 '}</span>{r === 'bull' ? 'Bull' : r === 'bear' ? 'Bear' : 'Skeptic'}</h3>
+            <h3>{r === 'bull' ? 'Bull' : r === 'bear' ? 'Bear' : 'Skeptic'}</h3>
             {res.debate[r].error && <div className="err small">{res.debate[r].error}</div>}
             <ul className="claims">{res.debate[r].arguments.map((c, i) => <Claim key={i} c={c} onOpen={open} />)}</ul>
             {res.debate[r].arguments.length === 0 && <p className="muted small">No verified arguments.</p>}
@@ -48,7 +48,7 @@ export function Results({ res, onOpen: open, openId }) {
             <li key={e.id} id={'ev-' + e.id} tabIndex={-1} className={openId === e.id ? 'hl' : ''}>
               <div className="row between"><b>{e.id} · {e.source}</b><span className={'tier t' + e.tier}>Tier {e.tier}</span></div>
               <div>{e.text}</div>
-              <div className="muted small">{e.kind}{e.flags?.length ? ' · ' + e.flags.join(' · ') : ''}{safeHref(e.url) && <> · <a href={safeHref(e.url)} target="_blank" rel="noopener noreferrer">open source<span className="sr-only"> for {e.id} (opens in a new tab)</span> <span aria-hidden="true">↗</span></a></>}</div>
+              <div className="muted small">{e.kind}{e.flags?.length ? ' · ' + e.flags.join(' · ') : ''}{safeHref(e.url) && <> · <a href={safeHref(e.url)} target="_blank" rel="noopener noreferrer">Open source<span className="sr-only"> for {e.id} (opens in a new tab)</span></a></>}</div>
             </li>
           ))}
         </ul>

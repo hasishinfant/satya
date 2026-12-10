@@ -71,7 +71,7 @@ h4 { margin: 16px 0 8px; font-size: 11px; color: var(--muted); text-transform: u
 .search input { background: transparent; border: 0; padding: 6px 2px; min-width: 0; }
 .search input:focus { outline: none; }
 .search:focus-within { outline: 2px solid var(--sand); outline-offset: 2px; }
-.search-icon { color: var(--muted); font-size: 18px; }
+.search-icon { color: var(--muted); flex-shrink: 0; }
 .pills { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .pill { display: grid; gap: 1px; text-align: left; background: var(--pill); color: var(--text); border: 1px solid var(--edge); border-radius: var(--r-pill); padding: 5px 12px; font-size: 12px; font-weight: 500; box-shadow: var(--shadow); }
 .pill-top { display: flex; align-items: center; gap: 5px; font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
@@ -109,8 +109,6 @@ h4 { margin: 16px 0 8px; font-size: 11px; color: var(--muted); text-transform: u
 .tiles { display: flex; gap: 10px; flex-wrap: wrap; }
 .tile { display: flex; align-items: center; gap: 10px; background: var(--inset); border: 1px solid var(--edge-soft); border-radius: var(--r-card); padding: 8px 14px 8px 10px; }
 .tile b { display: block; font-size: 13px; font-weight: 600; } .tile small { color: var(--muted); font-size: 11.5px; }
-.tile-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--pill); color: var(--text-2); font-size: 14px; }
-.tile-icon.bad { color: var(--bad); }
 .num { font-family: var(--font-num); font-size: 34px; line-height: 1; margin-left: 6px; font-variant-numeric: tabular-nums; }
 .num.bad { color: var(--bad); }
 .flow-scroll { overflow-x: auto; margin: 14px -6px 4px; }
@@ -247,7 +245,7 @@ footer { text-align: center; padding: 10px; color: #3a312a !important; font-weig
 .progress-steps li.running { background: var(--inset); }
 .progress-steps li.waiting { opacity: .55; }
 .progress-steps li span.muted { overflow: hidden; text-overflow: ellipsis; }
-.step-dot { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; border: 2px solid var(--edge); color: #1f2a22; }
+.step-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--edge); flex-shrink: 0; }
 .done .step-dot { background: var(--ok); border-color: var(--ok); }
 .running .step-dot { border-color: var(--sand); border-top-color: transparent; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -321,7 +319,7 @@ details.fold .debate { margin-top: 4px; }
 @media (max-width: 700px) {
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
   .tile { flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; }
-  .tile small, .tile-icon { display: none; }
+  .tile small { display: none; }
   .tile b { font-size: 12px; }
   .tile .num { font-size: 26px; margin: 0; }
   .flow { min-width: 620px; }

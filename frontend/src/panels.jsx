@@ -27,7 +27,7 @@ export function Explainer({ ex }) {
             <button type="button" aria-pressed={lang === 'hi'} className={lang === 'hi' ? 'on' : ''} onClick={() => setLang('hi')} lang="hi">हिंदी</button>
           </div>
           <button type="button" className="ghost" aria-pressed={speaking} onClick={speak}>
-            <span aria-hidden="true">{speaking ? '■ ' : '🔊 '}</span>{speaking ? 'Stop reading' : 'Listen'}
+            {speaking ? 'Stop reading' : 'Listen'}
           </button>
         </div>
       </div>
@@ -90,7 +90,7 @@ export function FeedPanel({ ticker, feed, onAdd, onClear, onRerun, canRerun }) {
           </div>
           <div className="row gap">
             <button type="button" className="ghost" onClick={() => fileRef.current.click()} disabled={busy}>
-              <span aria-hidden="true">📄 </span>Upload document
+              Upload document
             </button>
             <input ref={fileRef} type="file" accept=".pdf,.txt,.html,.htm,.md" onChange={upload} hidden aria-hidden="true" tabIndex={-1} />
             <button disabled={busy}>Add to feed</button>
@@ -129,10 +129,10 @@ export function Rejected({ items }) {
       {items.length === 0 && <p className="muted">Nothing suspicious in this run. Every item passed the injection, hype and verification checks.</p>}
       <ul className="rejected">
         {items.map((r) => {
-          const s = STATUS[r.status] || { cls: 'amber', label: r.status, icon: '!' }
+          const s = STATUS[r.status] || { cls: 'amber', label: r.status }
           return (
             <li key={r.id} id={'ev-' + r.id} tabIndex={-1} className={s.cls}>
-              <div className="row between"><b><span aria-hidden="true">{s.icon} </span>{s.label} · {r.id}</b><span className="muted small">{r.source} · tier {r.tier}</span></div>
+              <div className="row between"><b>{s.label} · {r.id}</b><span className="muted small">{r.source} · tier {r.tier}</span></div>
               <div className="rej-text">{r.text.slice(0, 220)}{r.text.length > 220 ? '…' : ''}</div>
               <div className="why">{r.reason}</div>
               {r.corroboration && (

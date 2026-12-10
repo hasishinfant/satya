@@ -194,9 +194,9 @@ export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = nul
             : 'How each source reached the forecast. Blocked items stop at the Gatekeeper.'}</p>
         </div>
         <div className="tiles">
-          <div className="tile"><span className="tile-icon" aria-hidden="true">▤</span><div><b>Evidence used</b><small>accepted items</small></div><span className="num">{used ?? '…'}</span></div>
-          <div className="tile"><span className="tile-icon bad" aria-hidden="true">✕</span><div><b>Blocked</b><small>kept out</small></div><span className={'num' + (blocked ? ' bad' : '')}>{blocked}</span></div>
-          <div className="tile"><span className="tile-icon" aria-hidden="true">↻</span><div><b>Run</b><small>this stock</small></div><span className="num">{res ? `#${res.run_number}` : '…'}</span></div>
+          <div className="tile"><div><b>Evidence used</b><small>accepted items</small></div><span className="num">{used ?? '…'}</span></div>
+          <div className="tile"><div><b>Blocked</b><small>kept out</small></div><span className={'num' + (blocked ? ' bad' : '')}>{blocked}</span></div>
+          <div className="tile"><div><b>Run</b><small>this stock</small></div><span className="num">{res ? `#${res.run_number}` : '…'}</span></div>
         </div>
       </div>
 

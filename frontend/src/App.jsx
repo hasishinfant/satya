@@ -88,7 +88,7 @@ export default function App() {
         <div className="brand"><span className="logo" aria-hidden="true" />Satya</div>
         <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); run() }}>
           <label className="sr-only" htmlFor="ticker">NSE stock symbol</label>
-          <span className="search-icon" aria-hidden="true">⌕</span>
+          <svg className="search-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           <input id="ticker" list="universe" autoComplete="off" maxLength={24} value={input} onChange={(e) => setInput(e.target.value)} placeholder="Search NSE stock, e.g. TCS" />
           <datalist id="universe">{universe.map((t) => <option key={t} value={t} />)}</datalist>
           <button disabled={loading}>{loading ? 'Running…' : res && res.ticker === ticker ? 'Re-run' : 'Analyse'}</button>
@@ -107,7 +107,7 @@ export default function App() {
           <button type="button" className="icon-btn" onClick={() => setDrawer('how')} aria-label="How Satya works">?</button>
         </div>
       </header>
-      <div className="disclaimer" role="note"><span aria-hidden="true">⚠️ </span>Educational research, not investment advice. Probabilities are not promises. No real trades are placed.</div>
+      <div className="disclaimer" role="note">Educational research, not investment advice. Probabilities are not promises. No real trades are placed.</div>
       {err && <div className="err banner" role="alert">{err}</div>}
 
       <main className="layout">
@@ -125,8 +125,8 @@ export default function App() {
 
           {res && !loading && (
             <>
-              {res.degraded && <div className="card busy" role="status"><span aria-hidden="true">⏳ </span>{res.degraded.message}</div>}
-              {res.change && <section className="card change"><h3><span aria-hidden="true">🔄 </span>What changed since run #{res.run_number - 1}</h3><p>{res.change}</p></section>}
+              {res.degraded && <div className="card busy" role="status">{res.degraded.message}</div>}
+              {res.change && <section className="card change"><h3>What changed since run #{res.run_number - 1}</h3><p>{res.change}</p></section>}
               <EvidenceFlow res={res} onOpen={open} focus={focus} setFocus={setFocus} />
               <Explainer ex={res.explanation} />
 

@@ -18,7 +18,7 @@ export function Drawer({ title, open, onClose, children }) {
       <aside className="drawer glass-strong" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
         <div className="drawer-head">
           <h2 id="drawer-title" ref={head} tabIndex={-1}>{title}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">✕</button>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></button>
         </div>
         {children}
       </aside>
@@ -32,10 +32,10 @@ export function AlertButton({ id, onOpen, children }) {
 }
 
 export const STATUS = {
-  QUARANTINED: { cls: 'red', label: 'Quarantined', icon: '⛔' },
-  UNVERIFIED: { cls: 'amber', label: 'Unverified', icon: '⚠️' },
-  HYPE: { cls: 'amber', label: 'Hype', icon: '📣' },
-  COORDINATED: { cls: 'red', label: 'Coordinated', icon: '🕸️' },
+  QUARANTINED: { cls: 'red', label: 'Quarantined' },
+  UNVERIFIED: { cls: 'amber', label: 'Unverified' },
+  HYPE: { cls: 'amber', label: 'Hype' },
+  COORDINATED: { cls: 'red', label: 'Coordinated' },
 }
 
 export function Spark({ series }) {

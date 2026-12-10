@@ -57,7 +57,7 @@ export function Portfolio({ p }) {
             <tr key={s.scenario}>
               <td>{s.scenario}</td><td className="muted small">{s.description}</td>
               <td className={s.portfolio_impact < 0 ? 'neg' : ''}>{signed(s.portfolio_impact)} ({inr(s.impact_inr)})</td>
-              <td><span aria-hidden="true">{s.within_budget ? '✅ ' : '❌ '}</span>{s.within_budget ? 'Within limit' : 'Breach'}</td>
+              <td className={s.within_budget ? 'pos' : 'neg'}>{s.within_budget ? 'Within limit' : 'Breach'}</td>
             </tr>
           ))}
         </tbody>

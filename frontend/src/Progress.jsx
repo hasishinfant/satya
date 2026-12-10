@@ -18,7 +18,7 @@ export function Progress({ ticker, stages }) {
           const state = st?.status === 'done' ? 'done' : st ? 'running' : 'waiting'
           return (
             <li key={key} className={state}>
-              <span className="step-dot" aria-hidden="true">{state === 'done' ? '✓' : ''}</span>
+              <span className="step-dot" aria-hidden="true" />
               <b>{label}</b>
               <span className="muted">{(st && detail(st)) || (state === 'waiting' ? 'waiting' : 'working…')}</span>
               <span className="sr-only">{state}</span>
