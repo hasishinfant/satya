@@ -233,18 +233,19 @@ def test_busy_agents_are_reported(client, monkeypatch):
     assert res["forecast"]["probability"]  # still a complete, cited answer
 
 
-def test_first_look_is_shareable_by_the_cdn(client):
+def test_first_look_is_shareable_by_the_cdn_and_streams_each_step(client):
     r = client.get("/api/analyze/TEST")
-    assert r.status_code == 200 and r.json()["ticker"] == "TEST.NS"
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/x-ndjson")
     assert "s-maxage=900" in r.headers["cache-control"] and "public" in r.headers["cache-control"]
-    assert client.get("/api/analyze/..%2F..%2Fetc").status_code in (400, 404)
+    events = [json.loads(line) for line in r.text.splitlines() if line]
+    done = [e["stage"] for e in events if e["type"] == "stage" and e["status"] == "done"]
+    assert done == ["research", "screen", "debate", "judge"]  # the visitor who misses the cache sees each step
+    assert events[-1]["type"] == "result" and events[-1]["data"]["ticker"] == "TEST.NS"
 
 
-def test_busy_answers_are_cached_only_briefly(client, monkeypatch):
-    from app import main, pipeline
-    real = pipeline.run_analysis
-    monkeypatch.setattr(main, "run_analysis", lambda t: {**real(t), "degraded": {"agents": ["judge"], "message": "busy"}})
-    assert "s-maxage=60" in client.get("/api/analyze/TEST").headers["cache-control"]
+def test_bad_tickers_fail_before_anything_is_streamed_or_cached(client):
+    r = client.get("/api/analyze/..%2F..%2Fetc")
+    assert r.status_code in (400, 404) and "s-maxage" not in r.headers.get("cache-control", "")
 
 
 def test_model_out_of_daily_quota_is_skipped(monkeypatch):

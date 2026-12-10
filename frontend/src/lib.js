@@ -1,4 +1,4 @@
-import { readStream, stagesFrom } from './stream'
+import { pace, readStream } from './stream'
 
 export const API = import.meta.env.VITE_API_URL || ''
 
@@ -33,14 +33,17 @@ export const store = {
 }
 
 // A first look at a stock (no feed items for it, no previous run here) is the same for everyone, so it comes
-// from the shared, CDN-cached endpoint: no AI tokens spent when another visitor just ran it. The stages are
-// replayed so the Evidence Flow still builds up step by step.
+// from the shared, CDN-cached stream: no AI tokens spent when another visitor just ran it. Whoever misses the
+// cache sees each step live; a cached answer arrives at once and is paced so the Evidence Flow still builds up.
 export async function analyzeShared(ticker, onStage) {
-  const res = await api('/api/analyze/' + encodeURIComponent(ticker))
   const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  for (const e of stagesFrom(res)) {
-    onStage(e)
-    if (!still) await new Promise((r) => setTimeout(r, 450))
+  const paced = pace(onStage, still ? 0 : 450)
+  let res
+  try {
+    res = await readStream(fetch(API + '/api/analyze/' + encodeURIComponent(ticker)), paced.push)
+  } catch {
+    return analyzeStream({ ticker }, onStage)  // a shared stream may hold a cached failure: recompute uncached
   }
+  await paced.done()
   return res
 }

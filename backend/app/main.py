@@ -25,7 +25,7 @@ import pandas as pd
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -202,31 +202,13 @@ def analyze(body: AnalyzeIn):
         raise HTTPException(400, str(e)) from e
 
 
-# First look at a stock (empty feed, no previous run) is the same for every visitor, so the CDN may share it:
-# many judges opening RELIANCE cost one analysis every 15 minutes instead of one each. Free-tier friendly.
-SHARED_TTL, DEGRADED_TTL = 900, 60
-
-
-@app.get("/api/analyze/{ticker}", dependencies=[Depends(analyze_limit)])
-def analyze_shared(ticker: str, response: Response):
-    try:
-        result = run_analysis(normalize_ticker(ticker))
-    except AnalysisError as e:
-        raise HTTPException(400, str(e)) from e
-    ttl = DEGRADED_TTL if result.get("degraded") else SHARED_TTL  # don't pin a busy-fallback answer for long
-    response.headers["Cache-Control"] = f"public, max-age=0, s-maxage={ttl}, stale-while-revalidate=1800"
-    return result
-
-
-@app.post("/api/analyze/stream", dependencies=[Depends(analyze_limit)])
-def analyze_stream(body: AnalyzeIn):
-    """Same analysis, streamed as JSON lines: one {"type":"stage"} per real step, then {"type":"result"}."""
-    ticker, feed = normalize_ticker(body.ticker), _feed(body)  # validation errors are normal HTTP errors
+def _stream(ticker: str, cache_control: str, feed: list | None = None, memo: str | None = None) -> StreamingResponse:
+    """The analysis as JSON lines: one {"type":"stage"} per real step as it happens, then {"type":"result"}."""
     events: queue.Queue = queue.Queue()
 
     def work() -> None:
         try:
-            result = run_analysis(ticker, feed=feed, memo=body.memo,
+            result = run_analysis(ticker, feed=feed, memo=memo,
                                   progress=lambda stage, **d: events.put({"type": "stage", "stage": stage, **d}))
             events.put({"type": "result", "data": result})
         except AnalysisError as e:
@@ -244,7 +226,28 @@ def analyze_stream(body: AnalyzeIn):
             yield json.dumps(jsonable_encoder(event)) + "\n"
 
     return StreamingResponse(lines(), media_type="application/x-ndjson",
-                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
+                             headers={"Cache-Control": cache_control, "X-Accel-Buffering": "no"})
+
+
+# First look at a stock (empty feed, no previous run) is the same for every visitor, so the CDN may share it:
+# many judges opening RELIANCE cost one analysis every 15 minutes instead of one each. Free-tier friendly.
+# It streams like the POST, so whoever triggers a cache miss sees each step live; later visitors get the
+# finished stream from the CDN in one go.
+# shortcut: headers leave before the result exists, so a busy-fallback answer is cached for the full 15
+# minutes too. Re-run sends the memo, which takes the uncached POST, and the client recomputes a cached error.
+SHARED_TTL = 900
+
+
+@app.get("/api/analyze/{ticker}", dependencies=[Depends(analyze_limit)])
+def analyze_shared(ticker: str):
+    return _stream(normalize_ticker(ticker),  # validation errors stay normal HTTP errors, never cached streams
+                   f"public, max-age=0, s-maxage={SHARED_TTL}, stale-while-revalidate=1800, no-transform")
+
+
+@app.post("/api/analyze/stream", dependencies=[Depends(analyze_limit)])
+def analyze_stream(body: AnalyzeIn):
+    ticker, feed = normalize_ticker(body.ticker), _feed(body)  # validation errors are normal HTTP errors
+    return _stream(ticker, "no-cache, no-transform", feed=feed, memo=body.memo)
 
 
 @app.post("/api/feed", dependencies=[Depends(write_limit)])

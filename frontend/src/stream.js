@@ -26,19 +26,21 @@ export async function readStream(request, onStage) {
 }
 
 
-// The stage events a finished result implies, so a cached (shared) result can replay the same build-up
-// of the Evidence Flow as a live run. Mirrors what the server streams.
-export function stagesFrom(res) {
-  const cited = {}
-  for (const r of ['bull', 'bear', 'skeptic']) cited[r] = [...new Set((res.debate[r]?.arguments || []).map((a) => a.evidence_id))]
-  const f = res.forecast
-  return [
-    { stage: 'research', status: 'done', items: res.evidence.length + res.rejected.length, name: res.meta.name,
-      sources: new Set([...res.evidence, ...res.rejected].map((e) => e.source)).size,
-      evidence: [...res.evidence, ...res.rejected].map((e) => ({ id: e.id, kind: e.kind, origin: e.origin, source: e.source })) },
-    { stage: 'screen', status: 'done', accepted: res.evidence.length, blocked: res.rejected.map((r) => ({ id: r.id, status: r.status })) },
-    { stage: 'debate', status: 'done', reused: false, cited, dropped: res.citations.dropped_as_hallucination.length,
-      arguments: Object.fromEntries(Object.entries(cited).map(([r]) => [r, res.debate[r]?.arguments.length || 0])) },
-    { stage: 'judge', status: 'done', probability: f.probability, llm_probability: f.llm_probability, prior: f.statistical_prior },
-  ]
+// Hands finished steps on at least `gap` ms apart. A live run's steps are seconds apart and pass straight
+// through; a cached answer arrives in one burst and gets spaced out, so the Evidence Flow still builds up.
+export function pace(onStage, gap) {
+  let chain = Promise.resolve(), last = -Infinity
+  return {
+    push: (e) => {
+      chain = chain.then(async () => {
+        if (e.status === 'done') {  // "running" notices go straight on; only finished steps are spaced
+          const wait = last + gap - Date.now()
+          if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+          last = Date.now()
+        }
+        onStage(e)
+      })
+    },
+    done: () => chain,
+  }
 }

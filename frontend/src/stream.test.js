@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { readStream } from './stream'
+import { pace, readStream } from './stream'
 
 // A Response whose body arrives in the given chunks (split anywhere, even inside a character).
 const respond = (chunks, init = {}) => new Response(new ReadableStream({
@@ -38,5 +38,24 @@ describe('readStream', () => {
   it('says so when the connection closes before the result', async () => {
     await expect(readStream(Promise.resolve(respond(['{"type":"stage","stage":"research"}\n'])), () => {}))
       .rejects.toThrow('closed before the analysis finished')
+  })
+})
+
+describe('pace', () => {
+  it('spaces a burst of stages out but lets live, already-slow stages straight through', async () => {
+    vi.useFakeTimers()
+    const seen = []
+    const p = pace((e) => seen.push([e.stage, Date.now()]), 450)
+    const t0 = Date.now()
+    for (const stage of ['research', 'screen', 'debate']) {  // a cached burst: each step's running + done
+      p.push({ stage, status: 'running' }); p.push({ stage, status: 'done' })
+    }
+    await vi.runAllTimersAsync(); await p.done()
+    expect(seen.map(([s, t]) => [s, t - t0])).toEqual([
+      ['research', 0], ['research', 0], ['screen', 0], ['screen', 450], ['debate', 450], ['debate', 900]])
+    await vi.advanceTimersByTimeAsync(5000)  // a live run: the next step comes seconds later
+    p.push({ stage: 'judge', status: 'done' }); await p.done()
+    expect(seen.at(-1)).toEqual(['judge', t0 + 5900])
+    vi.useRealTimers()
   })
 })
