@@ -266,7 +266,7 @@ def test_correlated_names_get_less_weight_than_independent_ones():
     base = rng.normal(0, 0.012, 120)
     book = {**{f"T{i}": base + rng.normal(0, 0.002, 120) for i in range(8)},   # one bet, eight tickers
             **{f"I{i}": rng.normal(0, 0.012, 120) for i in range(7)}}         # seven independent bets
-    w = {p["ticker"]: p["weight"] for p in risk.build(_book(book))["positions"]}
+    w = {p["ticker"]: p["weight"] for p in risk.build(_book(book, prob=0.53))["positions"]}
     assert max(w[f"T{i}"] for i in range(8)) < min(w[f"I{i}"] for i in range(7))
 
 
@@ -318,3 +318,12 @@ def test_pdf_hidden_text_is_separated_and_quarantined(trick):
 def test_visible_pdf_text_and_restored_colour_pass_through():
     text = pdftext.extract(pdf(VISIBLE + "q 1 1 1 rg Q BT /F1 10 Tf 72 650 Td (Margins were stable.) Tj ET"))
     assert text == "Quarterly revenue rose 8 percent on strong retail demand. Margins were stable."
+
+
+def test_small_edges_get_small_positions_and_no_edge_stays_in_cash():
+    rng = np.random.default_rng(4)
+    book = _book({"A": rng.normal(0, 0.01, 120), "B": rng.normal(0, 0.01, 120), "C": rng.normal(0, 0.01, 120)})
+    book["A"]["prob"], book["B"]["prob"], book["C"]["prob"] = 0.53, 0.58, 0.50
+    pos = {p["ticker"]: p for p in risk.build(book)["positions"]}
+    assert 0 < pos["A"]["weight"] < pos["B"]["weight"] <= risk.LIMITS["max_position"]
+    assert pos["C"]["weight"] == 0 and "cash" in pos["C"]["why_not"]

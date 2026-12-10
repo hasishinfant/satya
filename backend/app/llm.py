@@ -47,8 +47,18 @@ PRICES = {
 }
 
 
+# Every LLM call in one run shares this budget, so a run under rate limits degrades to the rule-based
+# fallbacks instead of hitting the host's hard time limit (60 s on Vercel).
+RUN_BUDGET_SECONDS = float(os.getenv("LLM_BUDGET_SECONDS", "38"))
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
 class CostMeter:
-    def __init__(self):
+    def __init__(self, budget: float = RUN_BUDGET_SECONDS):
+        self.deadline = time.time() + budget
         self.calls = 0
         self.tokens_in = 0
         self.tokens_out = 0
@@ -56,6 +66,16 @@ class CostMeter:
         self.seconds = 0.0
 
     _lock = threading.Lock()
+
+    def remaining(self) -> float:
+        return self.deadline - time.time()
+
+    def check(self, need: float = 3.0) -> float:
+        """Seconds left for one more call; raises when the run's LLM budget is used up."""
+        left = self.remaining()
+        if left < need:
+            raise BudgetExceeded("LLM time budget for this run used up (rate limits); using rule-based fallback")
+        return left
 
     def add(self, model, usage, seconds):
         with self._lock:
@@ -117,7 +137,8 @@ def _attempt(model: str, system: str, user: str, temperature: float, meter: Cost
     headers = {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
     t0 = time.time()
     try:
-        r = httpx.post(GROQ_URL, json=_body(model, system, user, temperature), headers=headers, timeout=60)
+        r = httpx.post(GROQ_URL, json=_body(model, system, user, temperature), headers=headers,
+                       timeout=min(60.0, meter.check()))
     except httpx.HTTPError as e:
         return "retry", f"{model}: {e}"
     if r.status_code == 429:
@@ -152,13 +173,14 @@ def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temper
     for m in chain:
         temp = temperature
         for attempt in range(2):
+            meter.check()
             kind, val = _attempt(m, system, user, temp, meter)
             if kind == "ok":
                 return val
             if kind == "rate":
                 last_err = f"{m} rate limited"
                 min_wait = val if min_wait is None else min(min_wait, val)
-                if val <= 4 and attempt == 0:
+                if val <= 4 and attempt == 0 and meter.remaining() > val + 6:
                     time.sleep(max(val, 1))
                     continue
                 break
@@ -167,7 +189,8 @@ def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temper
                 break
             temp = 0.0 if kind == "json" else temp
             time.sleep(0.5 if kind == "retry" else 0)
-    if min_wait is not None:  # everything was rate limited: wait out the shortest limit once
+    # Everything was rate limited: wait out the shortest limit once, if the run's budget allows it.
+    if min_wait is not None and meter.remaining() > min(min_wait, 25) + 8:
         time.sleep(min(min_wait, 25))
         kind, val = _attempt(first, system, user, temperature, meter)
         if kind == "ok":
@@ -185,7 +208,7 @@ def prompt_guard_score(text: str, meter: CostMeter) -> float:
     best = 0.0
     for w in windows:
         t0 = time.time()
-        r = httpx.post(GROQ_URL, headers=headers, timeout=20,
+        r = httpx.post(GROQ_URL, headers=headers, timeout=min(20.0, meter.check()),
                        json={"model": GUARD_MODEL, "messages": [{"role": "user", "content": w}]})
         r.raise_for_status()
         data = r.json()

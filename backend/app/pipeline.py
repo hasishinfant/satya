@@ -144,6 +144,21 @@ def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc, s
     return debate_out, verified, dropped, judgement, False, consistency
 
 
+def _degraded(run: Run, debate_out: dict, judgement: dict) -> dict | None:
+    """Which agents fell back to rule-based output this run (rate limits or the time budget)."""
+    if not run.online:
+        return None
+    agents_down = [r for r, d in debate_out.items() if d.get("error")]
+    if "unavailable" in str(judgement.get("thesis", "")):
+        agents_down.append("judge")
+    if not agents_down:
+        return None
+    return {"agents": agents_down,
+            "message": (f"The AI service is busy, so {', '.join(a.title() for a in agents_down)} used rule-based "
+                        "picks from the same checked evidence this run. Everything shown is still cited and screened; "
+                        "re-run in a minute for the full AI debate.")}
+
+
 def _forecast(ticker: str, judgement: dict, prior: float, comps: list, stats: dict | None = None) -> dict:
     p, llm_p, direction = agents.finalize_probability(judgement.get("llm_probability"), prior)
     return {"direction": direction, "probability": p, "horizon": "4 weeks", "benchmark": "NIFTY 50",
@@ -250,6 +265,7 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
         "explanation": explanation,
         "guardrails": {"rewrites": run.guard_log, "disclaimer": agents.DISCLAIMER},
         "cost": {**run.meter.as_dict(), "total_seconds": round(time.time() - run.started, 2), "reused_debate": reused},
+        "degraded": _degraded(run, debate_out, judgement),
         "disclaimer": agents.DISCLAIMER,
     }
     result["memo"] = sign_memo({

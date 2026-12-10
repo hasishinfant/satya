@@ -261,6 +261,7 @@ export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = nul
         </svg>
       </div>
 
+      <p className="swipe-hint" aria-hidden="true">Swipe sideways to follow the flow →</p>
       <div className="legend" aria-hidden="true">
         <b>Status</b>
         <span><i style={{ background: 'var(--ok)' }} />Accepted / raises</span>

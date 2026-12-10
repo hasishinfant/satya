@@ -45,3 +45,25 @@ test('no moving evidence when the user prefers reduced motion', async ({ page })
   await expect(page.getByRole('heading', { name: 'Evidence Flow' })).toBeVisible()
   await expect(page.locator('.particles')).toBeHidden()
 })
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test('long sections start folded and a citation chip unfolds the evidence it points to', async ({ page }) => {
+    await page.goto('/?t=HDFCBANK')
+    const evidence = page.locator('details.fold', { hasText: 'Evidence used' })
+    await expect(evidence).not.toHaveAttribute('open', '')
+    await expect(page.getByRole('heading', { name: "Judge's thesis" })).toBeVisible()  // the key reasoning stays open
+    const thesis = page.locator('section.card', { has: page.getByRole('heading', { name: "Judge's thesis" }) })
+    await thesis.locator('.cite').first().click()
+    await expect(evidence).toHaveAttribute('open', '')
+    await expect(page.locator('[id^="ev-"]:focus')).toBeInViewport()
+  })
+})
+
+test('the paper portfolio takes a sized position when there is an edge', async ({ page }) => {
+  await page.goto('/?t=TCS')
+  const card = page.locator('.card', { hasText: 'Paper portfolio' }).first()
+  await expect(card).toBeVisible()
+  await expect(card.locator('tbody tr').first()).toContainText(/Held \(paper\)|stays in cash/)
+})

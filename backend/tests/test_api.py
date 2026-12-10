@@ -203,3 +203,31 @@ def test_poisoned_pdf_upload_is_quarantined_end_to_end(client):
     blocked = {r["id"]: r for r in res["rejected"]}
     assert blocked["F1"]["status"] == "QUARANTINED"
     assert "hidden PDF text" in blocked["F1"]["reason"]
+
+
+def test_llm_budget_stops_waiting_and_falls_back(monkeypatch):
+    from app import llm
+    m = llm.CostMeter(budget=0.5)
+    calls = []
+    monkeypatch.setattr(llm, "_attempt", lambda *a, **k: calls.append(1) or ("rate", 20.0))
+    import time
+    t = time.time()
+    with pytest.raises(RuntimeError):
+        llm.chat_json("s", "u", m)
+    assert time.time() - t < 2  # never sleeps out a 20 s rate limit it has no budget for
+    assert len(calls) <= 3
+
+
+def test_busy_agents_are_reported(client, monkeypatch):
+    from app import agents, llm
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "prompt_guard_score", lambda *a, **k: 0.0)
+
+    def busy(*a, **k):
+        raise llm.BudgetExceeded("budget used up")
+    monkeypatch.setattr(llm, "chat_json", busy)
+    agents._SUPPORT_CACHE.clear()
+    res = client.post("/api/analyze", json={"ticker": "TEST"}).json()
+    assert set(res["degraded"]["agents"]) >= {"bull", "bear", "skeptic"}
+    assert "busy" in res["degraded"]["message"]
+    assert res["forecast"]["probability"]  # still a complete, cited answer
