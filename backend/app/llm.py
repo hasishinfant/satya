@@ -27,6 +27,11 @@ def _load_dotenv():
 _load_dotenv()
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+
+# One pooled, thread-safe client for every outbound call: keeps TLS connections open
+# across the ~6 model calls of a run and the parallel news fetches, instead of a new
+# handshake per request.
+HTTP = httpx.Client(limits=httpx.Limits(max_connections=20, max_keepalive_connections=10))
 BIG_MODEL = os.getenv("GROQ_BIG_MODEL", "openai/gpt-oss-120b")
 SMALL_MODEL = os.getenv("GROQ_SMALL_MODEL", "openai/gpt-oss-20b")
 GUARD_MODEL = os.getenv("GROQ_GUARD_MODEL", "meta-llama/llama-prompt-guard-2-86m")
@@ -150,7 +155,7 @@ def _attempt(model: str, system: str, user: str, temperature: float, meter: Cost
     headers = {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
     t0 = time.time()
     try:
-        r = httpx.post(GROQ_URL, json=_body(model, system, user, temperature), headers=headers,
+        r = HTTP.post(GROQ_URL, json=_body(model, system, user, temperature), headers=headers,
                        timeout=min(60.0, meter.check()))
     except httpx.HTTPError as e:
         return "retry", f"{model}: {e}"
@@ -227,7 +232,7 @@ def prompt_guard_score(text: str, meter: CostMeter) -> float:
     best = 0.0
     for w in windows:
         t0 = time.time()
-        r = httpx.post(GROQ_URL, headers=headers, timeout=min(20.0, meter.check()),
+        r = HTTP.post(GROQ_URL, headers=headers, timeout=min(20.0, meter.check()),
                        json={"model": GUARD_MODEL, "messages": [{"role": "user", "content": w}]})
         r.raise_for_status()
         data = r.json()

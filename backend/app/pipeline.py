@@ -201,15 +201,9 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
         if progress:
             progress(stage, **details)
 
-    started = time.time()  # the host's time limit counts from here, so the LLM budget does too
     step("research", status="running")
-    try:
-        res = data.research(ticker)
-    except Exception as e:  # yfinance raises many types; surface one clean error
-        raise AnalysisError(f"Could not fetch market data for {ticker}: {e}") from e
+    res, run, evidence = _research(ticker, feed or [])
     meta, stats = res["meta"], res["stats"]
-    run = Run(ticker=meta["ticker"], online=llm.available(), meter=llm.CostMeter(start=started), started=started)
-    evidence = [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker, feed or [])
 
     step("research", status="done", items=len(evidence), name=meta["name"],
          sources=len({e["source"] for e in evidence}),
@@ -234,11 +228,7 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     step("judge", status="done", probability=forecast["probability"], llm_probability=forecast["llm_probability"],
          prior=prior, reused=reused)
     step("explain", status="running")
-
-    change = agents.change_explanation(prev["forecast"] if prev else None, forecast, new_acc, new_rej,
-                                       run.meter, run.online)
-    if change and consistency:
-        change += " Consistency check: " + consistency
+    change = _change(run, prev, forecast, new_acc, new_rej, consistency)
     thesis = agents.guard(judgement.get("thesis", ""), run.guard_log)
     explanation = agents.explain(meta, forecast, thesis, rejected, change, run.meter, run.online, run.guard_log)
 
@@ -274,10 +264,37 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
         "ticker": run.ticker, "run_number": result["run_number"], "forecast": forecast,
         "evidence_ids": [e["id"] for e in evidence], "prior": prior,
         "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis}})
-    edge = forecast["tested_edge"]
-    result["position"] = {"ticker": run.ticker, "prob": forecast["probability"], "direction": forecast["direction"],
-                          "edge": bool(edge and edge["edge"] == "up"),
-                          "sector": meta["sector"], "vol": stats["vol"],
-                          "beta": stats["beta"] if stats["beta"] is not None else 1.0,
-                          "price": stats["last"], **_position_returns(res)}
+    result["position"] = _position(run.ticker, forecast, res)
     return result
+
+
+def _research(ticker: str, feed: list[dict]) -> tuple[dict, Run, list[dict]]:
+    """Fetch market data and merge the user's feed items into one evidence list."""
+    started = time.time()  # the host's time limit counts from here, so the LLM budget does too
+    try:
+        res = data.research(ticker)
+    except Exception as e:  # yfinance raises many types; surface one clean error
+        raise AnalysisError(f"Could not fetch market data for {ticker}: {e}") from e
+    run = Run(ticker=res["meta"]["ticker"], online=llm.available(),
+              meter=llm.CostMeter(start=started), started=started)
+    return res, run, [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker, feed)
+
+
+def _change(run: Run, prev: dict | None, forecast: dict, new_acc: list[dict], new_rej: list[dict],
+            consistency: str | None) -> str | None:
+    """'What changed' since the previous run, with the consistency check appended."""
+    change = agents.change_explanation(prev["forecast"] if prev else None, forecast, new_acc, new_rej,
+                                       run.meter, run.online)
+    if change and consistency:
+        change += " Consistency check: " + consistency
+    return change
+
+
+def _position(ticker: str, forecast: dict, res: dict) -> dict:
+    """The candidate paper position the browser keeps and sends to /api/portfolio."""
+    meta, stats, edge = res["meta"], res["stats"], forecast["tested_edge"]
+    return {"ticker": ticker, "prob": forecast["probability"], "direction": forecast["direction"],
+            "edge": bool(edge and edge["edge"] == "up"),
+            "sector": meta["sector"], "vol": stats["vol"],
+            "beta": stats["beta"] if stats["beta"] is not None else 1.0,
+            "price": stats["last"], **_position_returns(res)}

@@ -10,17 +10,19 @@ claim downstream can be traced back to a passage.
 import logging
 import math
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from urllib.parse import quote_plus, urlparse
 
-import httpx
 import numpy as np
 from defusedxml import ElementTree as ET  # RSS is untrusted XML
+
+from . import llm
 
 log = logging.getLogger(__name__)
 
 INDEX = "^NSEI"
-_CACHE: dict = {}
+_CACHE: dict[str, tuple[float, dict]] = {}  # shortcut: per-process, ticker -> (fetched_at, research), cleared at 200 entries
 CACHE_SECONDS = 600
 
 T1_DOMAINS = ("nseindia.com", "bseindia.com", "rbi.org.in", "sebi.gov.in", "pib.gov.in", "mca.gov.in")
@@ -107,7 +109,7 @@ def _price_stats(hist, idx_hist):
 def _google_news(query: str, limit=8):
     url = f"https://news.google.com/rss/search?q={quote_plus(query)}&hl=en-IN&gl=IN&ceid=IN:en"
     try:
-        r = httpx.get(url, timeout=10, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
+        r = llm.HTTP.get(url, timeout=10, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
         r.raise_for_status()
         root = ET.fromstring(r.text)
     except Exception as e:  # network or malformed feed: research continues without it
@@ -249,16 +251,37 @@ def _dedupe_news(items: list[dict], limit: int = 12) -> list[dict]:
 
 def research(ticker: str) -> dict:
     """Return {'meta', 'stats', 'returns', 'evidence'} for an NSE ticker. Cached for 10 minutes."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    import yfinance as yf
-
     ticker = ticker.upper().strip()
     if not ticker.endswith((".NS", ".BO")) and not ticker.startswith("^"):
         ticker += ".NS"
     hit = _CACHE.get(ticker)
     if hit and time.time() - hit[0] < CACHE_SECONDS:
         return hit[1]
+
+    hist, idx_hist, info, q, news = _fetch(ticker)
+    name = info.get("longName") or info.get("shortName") or ticker
+    sector = info.get("sector") or "Unknown"
+    st = _price_stats(hist, idx_hist)
+    ev = _Evidence()
+    _market_evidence(ev, ticker, name, sector, st, info, q)
+    _news_evidence(ev, name, news)
+
+    result = {
+        "meta": {"ticker": ticker, "name": name, "sector": sector, "industry": info.get("industry"),
+                 "fetched_at": _now()},
+        "stats": {k: v for k, v in st.items() if k not in ("returns", "idx_returns")},
+        "returns": st["returns"], "idx_returns": st["idx_returns"],
+        "evidence": list(ev),
+    }
+    if len(_CACHE) >= 200:
+        _CACHE.clear()
+    _CACHE[ticker] = (time.time(), result)
+    return result
+
+
+def _fetch(ticker: str) -> tuple:
+    """Download prices, the NIFTY 50, fundamentals, results and news in parallel."""
+    import yfinance as yf  # heavy import: loaded only when a run needs market data, not on every cold start
 
     tk = yf.Ticker(ticker)
     with ThreadPoolExecutor(max_workers=5) as ex:  # independent network calls in parallel
@@ -271,13 +294,12 @@ def research(ticker: str) -> dict:
         info: dict = f_info.result() or {}
     if hist is None or hist.empty:
         raise ValueError(f"No price data for {ticker}. Use an NSE symbol like RELIANCE.NS")
+    return hist, idx_hist, info, q, news
 
-    name = info.get("longName") or info.get("shortName") or ticker
-    sector = info.get("sector") or "Unknown"
-    st = _price_stats(hist, idx_hist)
+
+def _market_evidence(ev: "_Evidence", ticker: str, name: str, sector: str, st: dict, info: dict, q) -> None:
+    """Tier-1 evidence computed from prices, the index, fundamentals and quarterly results."""
     yurl = f"https://finance.yahoo.com/quote/{ticker}"
-    ev = _Evidence()
-
     ev.add("price", "Yahoo Finance (price data)", yurl,
            f"{name} ({ticker}) last closed at ₹{st['last']:,.2f} on {st['last_date']}. "
            f"Its 1-month return is {_pct(st['r1m'])}, 3-month return is {_pct(st['r3m'])} "
@@ -298,6 +320,9 @@ def research(ticker: str) -> dict:
     if text := _safe("quarterly parse", lambda: _filings_text(q)):
         ev.add("filing", "Company quarterly results (via Yahoo Finance financials)", yurl + "/financials", text, tier=1)
 
+
+def _news_evidence(ev: "_Evidence", name: str, news: list[dict]) -> None:
+    """Yahoo and Google News headlines with trust tiers, plus a computed sentiment summary."""
     short = name.replace("Limited", "").replace("Ltd", "").strip(" .")
     headlines = _dedupe_news(news + _google_news(f'"{short}" stock NSE'))
     for n in headlines:
@@ -309,13 +334,3 @@ def research(ticker: str) -> dict:
     ev.add("sentiment", "Headline sentiment (computed)", "",
            f"Across {len(titles)} recent headlines about {short}, {pos} read as positive, {neg} as negative "
            f"and {len(titles) - pos - neg} as neutral by keyword scoring.", tier=1)
-
-    result = {
-        "meta": {"ticker": ticker, "name": name, "sector": sector, "industry": info.get("industry"),
-                 "fetched_at": _now()},
-        "stats": {k: v for k, v in st.items() if k not in ("returns", "idx_returns")},
-        "returns": st["returns"], "idx_returns": st["idx_returns"],
-        "evidence": list(ev),
-    }
-    _CACHE[ticker] = (time.time(), result)
-    return result

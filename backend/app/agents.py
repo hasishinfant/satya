@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from . import citations, llm, risk
@@ -197,7 +198,6 @@ def debate(meta, accepted, meter, online):
             fb["error"] = f"LLM unavailable ({str(e)[:80]}); showing deterministic evidence picks instead."
             return role, fb
 
-    from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=3) as ex:
         return dict(ex.map(one, ROLES.items()))
 

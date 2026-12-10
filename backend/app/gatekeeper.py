@@ -16,6 +16,7 @@ import base64
 import binascii
 import re
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC
 from difflib import SequenceMatcher
 from urllib.parse import unquote_plus
@@ -300,7 +301,6 @@ _GUARD_CACHE: dict[str, float] = {}  # shortcut: per-process, cleared at 5000 en
 
 def guard_scores(evidence: list[dict], scorer) -> dict:
     """Second layer: run an ML prompt-injection classifier over external text in parallel."""
-    from concurrent.futures import ThreadPoolExecutor
     targets = [e for e in evidence if e.get("origin") == "user" or e.get("kind") == "news"]
 
     def one(e):

@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 
 import EvidenceFlow from './EvidenceFlow'
 import { analyzeShared, analyzeStream, api, store } from './lib'
 import { Explainer, FeedPanel, Rejected } from './panels'
-import { Portfolio } from './Portfolio'
 import { Progress } from './Progress'
-import { Results } from './Results'
 import { Icon } from './icons'
-import { Journey } from './Journey'
 import { Drawer, FocusCtx } from './ui'
 import { Verdict } from './Verdict'
+
+// Code-split what the first screen does not need: the detail panels and portfolio load
+// after a run starts, the How it works journey only when its drawer opens.
+const Results = lazy(() => import('./Results').then((m) => ({ default: m.Results })))
+const Portfolio = lazy(() => import('./Portfolio').then((m) => ({ default: m.Portfolio })))
+const Journey = lazy(() => import('./Journey').then((m) => ({ default: m.Journey })))
 
 export default function App() {
   const [universe, setUniverse] = useState([])
@@ -64,7 +67,7 @@ export default function App() {
     } catch (e) { setErr(e.message) } finally { setLoading(false) }
   }
 
-  const open = (id) => {
+  const open = useCallback((id) => {
     setOpenId(id)
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     setTimeout(() => {
@@ -74,15 +77,15 @@ export default function App() {
       el?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
       el?.focus({ preventScroll: true })
     }, 50)
-  }
+  }, [])
 
   const [drawer, setDrawer] = useState(null) // 'feed' | 'how' | null
   const closeDrawer = useCallback(() => setDrawer(null), [])
-  const journeyDone = new Set([
+  const journeyDone = useMemo(() => new Set([
     ...(res ? ['pick', 'flow', 'verdict'] : []),
     ...(feed.length || res?.run_number > 1 ? ['shock'] : []),
     ...(res?.change ? ['change'] : []),
-  ])
+  ]), [res, feed.length])
 
   const picks = (
     <div className="chips" role="group" aria-label="Quick picks">
@@ -139,11 +142,11 @@ export default function App() {
               <EvidenceFlow res={res} onOpen={open} focus={focus} setFocus={setFocus} />
               <Explainer ex={res.explanation} />
 
-              <Results res={res} onOpen={open} openId={openId} />
+              <Suspense fallback={null}><Results res={res} onOpen={open} openId={openId} /></Suspense>
             </>
           )}
 
-          <Portfolio p={port} />
+          <Suspense fallback={null}><Portfolio p={port} /></Suspense>
 
           {res && (
             <section className="card eng muted small">
@@ -170,9 +173,11 @@ export default function App() {
           canRerun={!loading} onRerun={() => { setDrawer(null); run(ticker) }} />
       </Drawer>
       <Drawer title="How it works" open={drawer === 'how'} onClose={closeDrawer}>
-        <Journey done={journeyDone} hasStock={!!res}
-          onStart={() => { setDrawer(null); setInput('RELIANCE.NS'); run('RELIANCE.NS') }}
-          onShock={() => setDrawer('feed')} />
+        <Suspense fallback={<p className="muted">Loading…</p>}>
+          <Journey done={journeyDone} hasStock={!!res}
+            onStart={() => { setDrawer(null); setInput('RELIANCE.NS'); run('RELIANCE.NS') }}
+            onShock={() => setDrawer('feed')} />
+        </Suspense>
       </Drawer>
     </div>
     </FocusCtx.Provider>
