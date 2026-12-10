@@ -11,7 +11,9 @@ LIMITS = {
     "max_drawdown": 0.15,   # portfolio drawdown budget (historical simulation)
     "stop_loss": 0.08,      # per-position paper stop-loss
     "min_prob": 0.55,       # only hold names with >55% probability of beating NIFTY
+    "target_vol": 0.15,     # annualised volatility budget for the whole paper portfolio
 }
+VAR_LEVEL = 0.95
 CAPITAL = 1_000_000  # ₹10 lakh paper capital
 
 # Approximate one-day sensitivity of each sector to a surprise +50 bps RBI repo-rate hike.
@@ -25,6 +27,32 @@ RATE_HIKE_SENSITIVITY = {
 
 def rate_sensitivity(sector: str) -> float:
     return RATE_HIKE_SENSITIVITY.get(sector, -0.025)
+
+
+def _frame(rows: list[dict]) -> pd.DataFrame:
+    """Daily returns of the given rows, aligned on common dates (falls back to an outer join when the
+    stocks were analysed on different days and share too few dates)."""
+    if not rows:
+        return pd.DataFrame()
+    series = {r["ticker"]: r["returns"] for r in rows}
+    df = pd.concat(series, axis=1, join="inner").dropna()
+    return df if len(df) >= 40 else pd.concat(series, axis=1).fillna(0)
+
+
+def _correlation_penalty(rows: list[dict], notes: list[str]) -> None:
+    """Names that move together are one bet, not several: divide each raw weight by
+    1 + its average correlation with the other candidates."""
+    cand = [r for r in rows if r["eligible"]]
+    if len(cand) < 2:
+        return
+    corr = _frame(cand).corr().fillna(0)
+    for r in cand:
+        others = corr[r["ticker"]].drop(r["ticker"])
+        avg = float(others.mean())
+        r["avg_corr"] = round(avg, 3)
+        r["raw"] /= 1 + max(avg, 0.0)
+        if avg > 0.6:
+            notes.append(f"{r['ticker']}: average correlation {avg:.2f} with the other holdings, size reduced")
 
 
 def _size(rows: list[dict], notes: list[str]) -> None:
@@ -58,7 +86,7 @@ def _cap_drawdown(rows: list[dict], notes: list[str]) -> float:
     held = [r for r in rows if r["weight"] > 0]
     if not held:
         return 0.0
-    df = pd.concat({r["ticker"]: r["returns"] for r in held}, axis=1).fillna(0)
+    df = _frame(held)
     curve = np.cumprod(1 + df.values @ np.array([r["weight"] for r in held]))
     dd = float((curve / np.maximum.accumulate(curve) - 1).min())
     if dd < -LIMITS["max_drawdown"]:
@@ -70,15 +98,78 @@ def _cap_drawdown(rows: list[dict], notes: list[str]) -> float:
     return dd
 
 
-def build(analyses: dict[str, dict]) -> dict:
-    """analyses: ticker -> {'prob', 'direction', 'sector', 'vol', 'beta', 'returns' (pd.Series), 'price'}"""
+def _cap_volatility(rows: list[dict], notes: list[str]) -> None:
+    """Scale exposure so the portfolio's annualised volatility (covariance-based) stays within budget."""
+    held = [r for r in rows if r["weight"] > 0]
+    if not held:
+        return
+    w = np.array([r["weight"] for r in held])
+    cov = _frame(held).cov().to_numpy() * 252
+    vol = float(np.sqrt(max(w @ cov @ w, 0)))
+    if vol > LIMITS["target_vol"]:
+        scale = LIMITS["target_vol"] / vol
+        for r in held:
+            r["weight"] *= scale
+        notes.append(f"Exposure scaled by {scale:.2f} to keep portfolio volatility within {LIMITS['target_vol']:.0%}")
+
+
+def risk_report(rows: list[dict], bench: pd.Series | None = None) -> dict:
+    """Ex-ante risk of the final weights: volatility, each holding's share of risk, historical VaR and
+    expected shortfall, and a hindsight replay of these weights against the NIFTY 50."""
+    held = [r for r in rows if r["weight"] > 0]
+    if not held:
+        return {"volatility": 0.0, "var_1d": 0.0, "es_1d": 0.0, "risk_share": {}, "replay": None}
+    df = _frame(held)
+    w = np.array([r["weight"] for r in held])
+    cov = df.cov().to_numpy() * 252
+    var_p = float(w @ cov @ w)
+    contrib = w * (cov @ w) / var_p if var_p > 0 else np.zeros_like(w)
+    port = pd.Series(df.to_numpy() @ w, index=df.index)
+    q = float(np.quantile(port, 1 - VAR_LEVEL))
+    var_1d, es_1d = -q, -float(port[port <= q].mean())
+    stand_alone = float(sum(r["weight"] * r["vol"] for r in held))
+
+    curve = (1 + port).cumprod()
+    dd = curve / curve.cummax() - 1
+    b = bench.reindex(port.index).fillna(0) if bench is not None and len(bench) else None
+    bcurve = (1 + b).cumprod() if b is not None else None
+    label = (lambda i: i.strftime("%Y-%m-%d")) if isinstance(port.index, pd.DatetimeIndex) else str
+    replay = {
+        "dates": [label(i) for i in port.index],
+        "portfolio": [round(float(v), 4) for v in curve],
+        "nifty": [round(float(v), 4) for v in bcurve] if bcurve is not None else None,
+        "drawdown": [round(float(v), 4) for v in dd],
+        "total_return": round(float(curve.iloc[-1] - 1), 4),
+        "nifty_return": round(float(bcurve.iloc[-1] - 1), 4) if bcurve is not None else None,
+        "max_drawdown": round(float(dd.min()), 4),
+        "note": (f"Today's weights replayed over the last {len(port)} trading days. Hindsight: it shows how "
+                 "this mix behaves, not a track record (the weights were chosen today)."),
+    }
+    return {
+        "volatility": round(float(np.sqrt(var_p)), 4),
+        "diversification": round(stand_alone / float(np.sqrt(var_p)), 2) if var_p > 0 else None,
+        "var_1d": round(var_1d, 4), "es_1d": round(es_1d, 4),
+        "var_1d_inr": round(var_1d * CAPITAL), "es_1d_inr": round(es_1d * CAPITAL),
+        "var_level": VAR_LEVEL, "days": int(len(port)),
+        "risk_share": {r["ticker"]: round(float(c), 3) for r, c in zip(held, contrib, strict=True)},
+        "replay": replay,
+        "method": "Historical simulation on daily returns; covariance-based volatility and risk shares.",
+    }
+
+
+def build(analyses: dict[str, dict], bench: pd.Series | None = None) -> dict:
+    """analyses: ticker -> {'prob', 'direction', 'sector', 'vol', 'beta', 'returns' (pd.Series), 'price'}.
+    bench: NIFTY 50 daily returns on the same dates, for the replay."""
     rows = [{**a, "ticker": t,
              "eligible": a["prob"] >= LIMITS["min_prob"] and a["direction"] == "outperform",
              "raw": max(a["prob"] - 0.5, 0) / max(a["vol"], 0.05)} for t, a in analyses.items()]
     notes: list[str] = []
+    _correlation_penalty(rows, notes)
     _size(rows, notes)
     sectors = _cap_sectors(rows, notes)
+    _cap_volatility(rows, notes)
     hist_dd = _cap_drawdown(rows, notes)
+    report = risk_report(rows, bench)
 
     invested = sum(r["weight"] for r in rows)
     positions = []
@@ -89,7 +180,8 @@ def build(analyses: dict[str, dict]) -> dict:
             "weight": round(r["weight"], 4), "amount_inr": round(amt), "price": r["price"],
             "qty": int(amt // r["price"]) if r["price"] else 0,
             "stop_loss": round(r["price"] * (1 - LIMITS["stop_loss"]), 2) if r["weight"] > 0 else None,
-            "why_not": r.get("why_not"),
+            "why_not": r.get("why_not"), "avg_corr": r.get("avg_corr"),
+            "risk_share": report["risk_share"].get(r["ticker"], 0.0),
         })
 
     def shock(name, desc, fn):
@@ -111,6 +203,6 @@ def build(analyses: dict[str, dict]) -> dict:
     return {
         "capital_inr": CAPITAL, "invested": round(invested, 4), "cash": round(1 - invested, 4),
         "limits": LIMITS, "positions": positions, "sector_weights": sector_w,
-        "historical_drawdown": round(hist_dd, 4), "stress_tests": stress, "notes": notes,
+        "historical_drawdown": round(hist_dd, 4), "stress_tests": stress, "notes": notes, "risk": report,
         "paper_only": True,
     }

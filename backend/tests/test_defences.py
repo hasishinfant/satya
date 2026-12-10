@@ -231,3 +231,39 @@ def test_malformed_debate_output_is_not_scored_as_claims():
            "strongest_point", ":", {"claim": "ok", "evidence_id": "E1", "quote": "q"}, 7]
     assert [a["claim"] for a in agents._clean_args(raw)] == ["P/E is 21.66", "ok"]
     assert agents._clean_args("not json") == []
+
+
+# --- risk engine: correlation, volatility budget, VaR / expected shortfall ----------------------------------
+def _book(rets: dict[str, np.ndarray], prob=0.7, vol=0.25):
+    idx = pd.bdate_range("2026-06-01", periods=len(next(iter(rets.values()))))
+    return {t: {"prob": prob, "direction": "outperform", "sector": f"Sector{i}", "vol": vol, "beta": 1.0,
+                "price": 100.0, "returns": pd.Series(r, index=idx)} for i, (t, r) in enumerate(rets.items())}
+
+
+def test_correlated_names_get_less_weight_than_independent_ones():
+    rng = np.random.default_rng(1)
+    base = rng.normal(0, 0.012, 120)
+    book = {**{f"T{i}": base + rng.normal(0, 0.002, 120) for i in range(8)},   # one bet, eight tickers
+            **{f"I{i}": rng.normal(0, 0.012, 120) for i in range(7)}}         # seven independent bets
+    w = {p["ticker"]: p["weight"] for p in risk.build(_book(book))["positions"]}
+    assert max(w[f"T{i}"] for i in range(8)) < min(w[f"I{i}"] for i in range(7))
+
+
+def test_volatility_budget_and_var_es_are_consistent():
+    rng = np.random.default_rng(2)
+    wild = {f"S{i}": rng.normal(0, 0.05, 120) for i in range(10)}  # ~80% annual vol each
+    p = risk.build(_book(wild, vol=0.8))
+    r = p["risk"]
+    assert r["volatility"] <= risk.LIMITS["target_vol"] + 1e-6
+    assert 0 < r["var_1d"] <= r["es_1d"]  # the average of the worst days is at least the cut-off
+    assert abs(sum(r["risk_share"].values()) - 1) < 0.01
+    assert len(r["replay"]["portfolio"]) == 120 and r["replay"]["max_drawdown"] <= 0
+
+
+def test_replay_compares_with_nifty_on_the_same_dates():
+    rng = np.random.default_rng(3)
+    book = _book({"A": rng.normal(0.001, 0.01, 60), "B": rng.normal(0.001, 0.01, 60)})
+    bench = pd.Series(0.001, index=book["A"]["returns"].index)
+    rep = risk.build(book, bench)["risk"]["replay"]
+    assert rep["nifty_return"] == round(1.001 ** 60 - 1, 4)
+    assert rep["dates"][0] == "2026-06-01"

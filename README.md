@@ -16,7 +16,7 @@ Pick an NSE stock. Satya:
 | 03 | **Commits to a forecast** | e.g. *"47% probability that RELIANCE.NS beats the NIFTY 50 over the next 4 weeks"*. The Judge's probability is blended 50/50 with a transparent statistical prior (3-month mean reversion vs NIFTY, volatility shrinkage, macro rate shocks; backtested, see *Calibration*) and clamped to 20–80% for calibration. |
 | 04 | **Cites everything** | Every claim must carry an evidence ID **and a verbatim quote**. A code-level verifier checks that the quote really appears in that source (light rewording is tolerated, but **every number quoted must appear in the source**); failures are dropped and counted as hallucinations. A real quote is not enough: every data number in the *claim* (%, ₹, crore, decimals) must also appear in the cited source, and a small model reads each claim against its source in one batched call and drops claims the source contradicts or does not contain. That check can only remove claims, never add them, and if it fails the run continues on the code checks. Click any citation chip to open the source passage. |
 | 05 | **Rejects manipulation** | A **Gatekeeper written in code, not delegated to the LLM**, screens everything before any model sees it (see below). |
-| 06 | **Manages risk** | ₹10 lakh paper portfolio: ≤10% per stock, ≤30% per sector, 15% drawdown budget (historical simulation), 8% stop-losses, >55% probability entry bar. Stress tests: RBI +50 bps hike, NIFTY −10%, largest sector −20%, every stop hit. |
+| 06 | **Manages risk** | ₹10 lakh paper portfolio sized by edge ÷ volatility, with names that move together sized down (÷ 1 + average correlation). Hard limits: ≤10% per stock, ≤30% per sector, ≤15% portfolio volatility (covariance-based), 15% drawdown budget (historical simulation), 8% stop-losses, >55% probability entry bar. Reports 1-day 95% VaR and expected shortfall in ₹, each holding's share of total risk, a diversification ratio, and a replay of the weights against NIFTY 50 with a drawdown chart. Stress tests: RBI +50 bps hike, NIFTY −10%, largest sector −20%, every stop hit. |
 | 07 | **Explains simply** | Plain-language summary in **English and Hindi**, jargon glossary, and **voice read-out** (browser speech synthesis). |
 | 08 | **Stays within guardrails** | Disclaimers on every screen and response, output filter that rewrites "guaranteed / assured returns / buy now", paper trades only. |
 
@@ -44,7 +44,7 @@ React (Vite) UI ──► FastAPI
                      ├─ pipeline.py     one analysis run, as small steps (screen → debate → judge → explain)
                      ├─ agents.py       Bull / Bear / Skeptic → Judge → Explainer (Groq), statistical prior, guardrails
                      ├─ citations.py    quote-in-source + claim-number verification
-                     └─ risk.py         paper portfolio, limits, stress tests
+                     └─ risk.py         correlation-aware sizing, vol budget, VaR/ES, stress tests
 ```
 
 **Cost:** about $0.002 per full analysis (around 10k tokens across 5 reasoning calls, plus cheap Prompt Guard calls). If nothing in the evidence changed, a re-run reuses the previous debate at no extra LLM cost. Market data is cached for 10 minutes. Token count and estimated cost are shown in the UI footer for every run.
@@ -55,11 +55,12 @@ React (Vite) UI ──► FastAPI
 
 ## Calibration
 
-`python -m app.backtest` (from `backend/`) replays the **statistical prior** over 4 years of daily prices for the 12 stocks in the app, rebuilding the exact point-in-time inputs the live app uses, and scores *"will it beat the NIFTY 50 over the next 20 trading days?"* once a week per stock.
+`python -m app.backtest` (from `backend/`) replays the **statistical prior** over 4 years of daily prices for all **NIFTY 50** stocks, rebuilding the exact point-in-time inputs the live app uses, and scores *"will it beat the NIFTY 50 over the next 20 trading days?"* once a week per stock.
 
 - **No peeking:** the rule and its weight were chosen on the first half of the dates (Jun 2023 to Feb 2025). The headline is scored only on the second half (Feb 2025 to Nov 2026), which was never used while choosing.
-- **What it found:** the original rule bet on **momentum** and was *worse than a coin flip* (Brier 0.2530 vs 0.2500). On these stocks, 3-month winners tend to give some of it back over the next 4 weeks, so the prior now uses **mean reversion**.
-- **Held-out result:** Brier **0.2483** vs 0.2500 for always saying 50% (1,008 forecasts), 56% correct when it leans one way. The edge is small, and its 95% range (date-clustered bootstrap) only just stays above zero. Short-term returns are mostly noise, and the forecast says so by staying near 50%.
+- **What it found:** the original rule bet on **momentum** and was *worse than a coin flip* (Brier 0.2530 vs 0.2500 on the original 12 stocks). On these stocks, 3-month winners tend to give some of it back over the next 4 weeks, so the prior now uses **mean reversion**.
+- **Held-out result:** Brier **0.2497** vs 0.2500 for always saying 50% (4,200 forecasts on 50 stocks), 53% correct when it leans one way. On the original 12 stocks the edge was 0.2483; widened to the whole index it shrinks to almost nothing, and its 95% range (date-clustered bootstrap) includes zero. We report that rather than re-tune the rule on the test data. Short-term returns are mostly noise, and the forecast says so by staying near 50%.
+- **Paper strategy, same held-out weeks:** each week, hold equal weights in the names the prior leans up on (about 10), else cash, after 0.1% cost per unit of turnover. Result: **+18.6%** vs **+19.1%** for holding all 50 equally and **+12.0%** for NIFTY, max drawdown −15.1%. Selection edge vs the equal-weight universe: +0.01% a week, 95% range −0.25% to +0.28%, so **no proven edge**. Both beat NIFTY partly through survivorship (today's index members), which is why skill is measured against the universe.
 - **Not backtested:** the LLM Judge (it has read news from after the test dates, so any score would be hindsight) and the news-driven rate rule (no point-in-time news archive).
 
 The results ship in `backend/app/calibration.json`, are served at `/api/calibration`, and are shown in the app under *Track record*.
@@ -109,7 +110,7 @@ Every attack is now a regression test that passes **without** the classifier, al
 ## Quality
 
 - `ruff` lint (pyflakes, bugbear, bandit security rules, complexity ≤ 12) passes with zero findings.
-- **64 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation and claim-support verification, live progress streaming, risk limits, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
+- **67 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation and claim-support verification, live progress streaming, risk limits, correlation sizing, VaR/ES, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
 - GitHub Actions CI runs the lint, tests and frontend build on every push.
 
 ## Accessibility

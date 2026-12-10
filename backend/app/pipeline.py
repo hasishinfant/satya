@@ -14,6 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+import pandas as pd
+
 from . import agents, citations, data, gatekeeper, llm, state
 
 
@@ -152,6 +154,27 @@ def _forecast(ticker: str, judgement: dict, prior: float, comps: list) -> dict:
 Progress = Callable[..., None]
 
 
+def _local_days(ix) -> pd.DatetimeIndex:
+    """Exchange-local calendar days (drops the time zone without shifting the date)."""
+    ix = pd.DatetimeIndex(ix)
+    return (ix.tz_localize(None) if ix.tz is not None else ix).normalize()
+
+
+def _position_returns(res: dict, days: int = 120) -> dict:
+    """The last `days` daily returns with their dates, plus NIFTY's returns on the same dates."""
+    r = res["returns"].dropna().iloc[-days:]
+    out = {"returns": [round(float(x), 6) for x in r]}
+    if isinstance(r.index, pd.DatetimeIndex):
+        out["dates"] = [d.strftime("%Y-%m-%d") for d in _local_days(r.index)]
+        idx = res.get("idx_returns")
+        if idx is not None:
+            idx = idx.copy()
+            idx.index = _local_days(idx.index)
+            days_ = _local_days(r.index)
+            out["bench_returns"] = [round(float(x), 6) for x in idx.reindex(days_).fillna(0)]
+    return out
+
+
 def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None = None,
                  progress: Progress | None = None) -> dict:
     """Full research run. `progress(stage, **details)` is called as each real step finishes (for streaming)."""
@@ -231,5 +254,5 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     result["position"] = {"ticker": run.ticker, "prob": forecast["probability"], "direction": forecast["direction"],
                           "sector": meta["sector"], "vol": stats["vol"],
                           "beta": stats["beta"] if stats["beta"] is not None else 1.0,
-                          "price": stats["last"], "returns": [round(float(x), 6) for x in res["returns"].dropna().iloc[-120:]]}
+                          "price": stats["last"], **_position_returns(res)}
     return result

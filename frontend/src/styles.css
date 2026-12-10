@@ -259,3 +259,19 @@ footer { text-align: center; padding: 10px; color: #3a312a !important; font-weig
 @keyframes node-pulse { 35% { filter: brightness(1.6) drop-shadow(0 0 8px currentColor); } }
 .claim, .alert { transition: background .15s; border-radius: 8px; }
 .claim:hover { background: rgba(255,255,255,.04); }
+
+/* ---- growth curves (portfolio replay, held-out strategy) ---- */
+.curves { margin: 10px 0 6px; }
+.curves svg { width: 100%; height: 190px; display: block; }
+.curves svg * { vector-effect: non-scaling-stroke; }
+.curves-base { stroke: var(--edge-soft); stroke-dasharray: 3 3; }
+.curves-line { fill: none; stroke-width: 1.8; stroke-linejoin: round; }
+.curves-line.c-port { stroke: var(--sand); stroke-width: 2.4; }
+.curves-line.c-nifty { stroke: var(--muted); }
+.curves-line.c-univ { stroke: var(--ok); stroke-dasharray: 4 3; }
+.curves-dd { fill: var(--bad); fill-opacity: .22; stroke: var(--bad); stroke-opacity: .5; stroke-width: 1; }
+.curves-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; margin-top: 4px; }
+.curves-legend .sw { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.sw.c-port { background: var(--sand); } .sw.c-nifty { background: var(--muted); } .sw.c-univ { background: var(--ok); } .sw.c-dd { background: var(--bad); opacity: .6; }
+.calib-strategy { border-top: 1px solid var(--edge-soft); margin-top: 10px; padding-top: 8px; }
+.risk-kpis { margin-top: 8px; }

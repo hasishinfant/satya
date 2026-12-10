@@ -4,7 +4,7 @@ import EvidenceFlow from './EvidenceFlow'
 
 const API = import.meta.env.VITE_API_URL || ''
 const pct = (x, d = 0) => (x == null ? '–' : `${(x * 100).toFixed(d)}%`)
-const signed = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`
+const signed = (x, d = 1) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(d)}%`
 const inr = (x) => '₹' + Math.round(x).toLocaleString('en-IN')
 // Defence in depth: the API already rejects non-http(s) URLs, but never render anything else as a link.
 const safeHref = (u) => { try { const p = new URL(u); return ['http:', 'https:'].includes(p.protocol) ? p.href : null } catch { return null } }
@@ -90,14 +90,43 @@ const level = {
 }
 
 // Track record of the statistical half of the forecast, from the held-out backtest.
+// Growth of ₹1 for each series, with the first series' drawdown shaded underneath.
+function Curves({ dates, series, drawdown, label }) {
+  const W = 320, H = 120, D = 34, pad = 4
+  const all = series.flatMap((s) => s.values)
+  const lo = Math.min(...all, 1), hi = Math.max(...all, 1)
+  const x = (i) => pad + (i / Math.max(dates.length - 1, 1)) * (W - 2 * pad)
+  const y = (v) => pad + (1 - (v - lo) / (hi - lo || 1)) * (H - 2 * pad)
+  const ddMin = Math.min(...drawdown, -0.01)
+  const yd = (v) => H + 6 + (v / ddMin) * D
+  const path = (vals, f) => vals.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${f(v).toFixed(1)}`).join('')
+  const last = (s) => s.values[s.values.length - 1] - 1
+  return (
+    <figure className="curves">
+      <svg viewBox={`0 0 ${W} ${H + D + 10}`} preserveAspectRatio="none" role="img"
+        aria-label={`${label}: ${series.map((s) => `${s.name} ${signed(last(s))}`).join(', ')}; worst drawdown ${pct(ddMin, 1)}`}>
+        <line x1={pad} x2={W - pad} y1={y(1)} y2={y(1)} className="curves-base" />
+        {series.map((s) => <path key={s.name} d={path(s.values, y)} className={'curves-line ' + s.cls} />)}
+        <path d={`${path(drawdown, yd)}L${x(drawdown.length - 1)},${H + 6}L${x(0)},${H + 6}Z`} className="curves-dd" />
+      </svg>
+      <figcaption className="curves-legend">
+        {series.map((s) => <span key={s.name}><i className={'sw ' + s.cls} />{s.name} <b>{signed(last(s))}</b></span>)}
+        <span><i className="sw c-dd" />drawdown <b>{pct(ddMin, 1)}</b></span>
+        <span className="muted">{dates[0]} → {dates[dates.length - 1]}</span>
+      </figcaption>
+    </figure>
+  )
+}
+
 function Calibration({ c }) {
   if (!c) return null
-  const better = c.brier < c.brier_always_50
+  const better = c.brier < c.brier_always_50 && c.brier_gain_95ci[0] > 0
+  const st = c.strategy
   const S = 150, pad = 18, lo = 0.3, hi = 0.75
   const xy = (v) => pad + ((v - lo) / (hi - lo)) * (S - 2 * pad)
   return (
     <details className="inset calib">
-      <summary>Track record: {better ? 'slightly better than a coin flip' : 'no better than a coin flip'}</summary>
+      <summary>Track record: {better ? 'slightly better than a coin flip' : 'about as good as a coin flip'}</summary>
       <div className="calib-body">
         <svg viewBox={`0 0 ${S} ${S}`} className="calib-chart" role="img"
           aria-label={`Calibration on held-out data: ${c.bins.map((b) => `predicted ${pct(b.predicted)}, happened ${pct(b.observed)} (${b.n} forecasts)`).join('; ')}`}>
@@ -113,6 +142,20 @@ function Calibration({ c }) {
           <p className="muted">The edge is small: short-term stock moves are mostly noise, so Satya stays close to 50% unless evidence says otherwise. The AI Judge half can't be backtested fairly (it knows the future).</p>
         </div>
       </div>
+      {st && (
+        <div className="calib-strategy">
+          <h4>Paper strategy on the same held-out weeks</h4>
+          <p className="small">{st.rule}. Held {st.avg_names_held} names on average over {st.weeks} weeks.</p>
+          <Curves label="Held-out paper strategy" dates={st.curve.dates} drawdown={st.curve.drawdown} series={[
+            { name: 'Satya picks', values: st.curve.strategy, cls: 'c-port' },
+            { name: 'All 50 equal', values: st.curve.universe, cls: 'c-univ' },
+            { name: 'NIFTY 50', values: st.curve.nifty, cls: 'c-nifty' },
+          ]} />
+          <p className="small">Selection edge vs holding all 50 equally: <b>{signed(st.weekly_excess_vs_universe, 2)}</b> a week
+            (95% range {signed(st.weekly_excess_95ci[0], 2)} to {signed(st.weekly_excess_95ci[1], 2)}): {st.weekly_excess_95ci[0] > 0 ? 'a real edge.' : 'not distinguishable from zero.'}</p>
+          <p className="muted small">{st.caveat}</p>
+        </div>
+      )}
     </details>
   )
 }
@@ -428,6 +471,7 @@ function Rejected({ items }) {
 
 function Portfolio({ p }) {
   if (!p) return null
+  const r = p.risk
   if (p.empty) return <section className="card"><h3>Paper portfolio</h3><p className="muted">{p.message}</p></section>
   return (
     <section className="card">
@@ -436,15 +480,24 @@ function Portfolio({ p }) {
         <div><span>Invested</span><b>{pct(p.invested, 1)}</b></div>
         <div><span>Cash</span><b>{pct(p.cash, 1)}</b></div>
         <div><span>Hist. drawdown</span><b>{pct(p.historical_drawdown, 1)}</b></div>
-        <div><span>Limits</span><b className="small">≤{pct(p.limits.max_position)} stock · ≤{pct(p.limits.max_sector)} sector · ≤{pct(p.limits.max_drawdown)} DD</b></div>
+        <div><span>Limits</span><b className="small">≤{pct(p.limits.max_position)} stock · ≤{pct(p.limits.max_sector)} sector · ≤{pct(p.limits.max_drawdown)} DD · ≤{pct(p.limits.target_vol)} vol</b></div>
       </div>
+      {r && r.days > 0 && (
+        <div className="kpis risk-kpis">
+          <div title="Annualised, from the covariance of daily returns"><span>Volatility</span><b>{pct(r.volatility, 1)}</b></div>
+          <div title={`Historical simulation over ${r.days} days`}><span>1-day VaR {pct(r.var_level)}</span><b>{inr(r.var_1d_inr)}</b></div>
+          <div title="Average loss on the worst 5% of days"><span>Expected shortfall</span><b>{inr(r.es_1d_inr)}</b></div>
+          <div title="Sum of stand-alone volatilities ÷ portfolio volatility; higher means more diversified"><span>Diversification</span><b>{r.diversification ? `${r.diversification}×` : '–'}</b></div>
+        </div>
+      )}
       <table>
         <caption className="sr-only">Paper portfolio positions</caption>
-        <thead><tr><th scope="col">Stock</th><th scope="col">Sector</th><th scope="col">P(beat)</th><th scope="col">Weight</th><th scope="col">Amount</th><th scope="col">Stop-loss</th><th scope="col">Note</th></tr></thead>
+        <thead><tr><th scope="col">Stock</th><th scope="col">Sector</th><th scope="col">P(beat)</th><th scope="col">Weight</th><th scope="col">Risk share</th><th scope="col">Amount</th><th scope="col">Stop-loss</th><th scope="col">Note</th></tr></thead>
         <tbody>
           {p.positions.map((x) => (
             <tr key={x.ticker}>
               <td>{x.ticker}</td><td>{x.sector}</td><td>{pct(x.prob)}</td><td>{pct(x.weight, 1)}</td>
+              <td title={x.avg_corr != null ? `Average correlation with the others: ${x.avg_corr}` : undefined}>{x.weight > 0 ? pct(x.risk_share) : '–'}</td>
               <td>{x.amount_inr ? inr(x.amount_inr) : '–'}</td><td>{x.stop_loss ? inr(x.stop_loss) : '–'}</td>
               <td className="muted small">{x.why_not ? `Not held: ${x.why_not}` : 'Held (paper)'}</td>
             </tr>
@@ -452,6 +505,16 @@ function Portfolio({ p }) {
         </tbody>
       </table>
       {p.notes.length > 0 && <ul className="notes">{p.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+      {r?.replay && (
+        <>
+          <h4>These weights vs NIFTY 50</h4>
+          <Curves label="Hindsight replay of today's weights" dates={r.replay.dates} drawdown={r.replay.drawdown} series={[
+            { name: 'Portfolio', values: r.replay.portfolio, cls: 'c-port' },
+            ...(r.replay.nifty ? [{ name: 'NIFTY 50', values: r.replay.nifty, cls: 'c-nifty' }] : []),
+          ]} />
+          <p className="muted small">{r.replay.note} The held-out test of the strategy is under “Track record”.</p>
+        </>
+      )}
       <h4>Stress tests</h4>
       <table>
         <caption className="sr-only">Stress test results</caption>

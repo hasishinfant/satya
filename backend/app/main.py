@@ -19,6 +19,7 @@ import re
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlparse
 
 import pandas as pd
@@ -27,7 +28,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from . import agents, llm, risk
@@ -62,8 +63,12 @@ async def security_headers(request: Request, call_next):
 analyze_limit = RateLimiter(int(os.getenv("ANALYZE_PER_MINUTE", "6")), 60)
 write_limit = RateLimiter(int(os.getenv("WRITES_PER_MINUTE", "30")), 60)
 
-UNIVERSE = ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "ICICIBANK.NS", "ITC.NS", "SBIN.NS",
-            "BHARTIARTL.NS", "LT.NS", "MARUTI.NS", "SUNPHARMA.NS", "HINDUNILVR.NS"]
+# NIFTY 50 constituents (late-2025 list). Any NSE symbol can still be analysed; this drives search and the backtest.
+UNIVERSE = [f"{s}.NS" for s in (
+    "ADANIENT ADANIPORTS APOLLOHOSP ASIANPAINT AXISBANK BAJAJ-AUTO BAJFINANCE BAJAJFINSV BEL BHARTIARTL "
+    "CIPLA COALINDIA DRREDDY EICHERMOT ETERNAL GRASIM HCLTECH HDFCBANK HDFCLIFE HINDALCO HINDUNILVR ICICIBANK "
+    "INDIGO INFY ITC JIOFIN JSWSTEEL KOTAKBANK LT M&M MARUTI MAXHEALTH NESTLEIND NTPC ONGC POWERGRID RELIANCE "
+    "SBILIFE SBIN SHRIRAMFIN SUNPHARMA TATACONSUM TMPV TATASTEEL TCS TECHM TITAN TRENT ULTRACEMCO WIPRO").split()]
 TICKER_RE = re.compile(r"^[A-Z0-9&\-]{1,20}(\.(NS|BO))?$")
 MAX_UPLOAD_BYTES = 5_000_000
 MAX_FEED_ITEMS = 50
@@ -146,6 +151,8 @@ class Position(BaseModel):
     beta: float = Field(ge=-5, le=5)
     price: float = Field(gt=0)
     returns: list[float] = Field(max_length=300)
+    dates: list[Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]] = Field(default_factory=list, max_length=300)
+    bench_returns: list[float] = Field(default_factory=list, max_length=300)
 
 
 class PortfolioIn(BaseModel):
@@ -267,13 +274,21 @@ def portfolio(body: PortfolioIn):
     if not body.positions:
         return {"empty": True, "message": "Analyse at least one stock to build the paper portfolio.",
                 "limits": risk.LIMITS, "disclaimer": agents.DISCLAIMER}
-    inputs = {}
+    inputs, bench = {}, None
     for p in body.positions:
         t = normalize_ticker(p.ticker)
-        # Align every return series on its most recent day.
-        inputs[t] = {**p.model_dump(exclude={"ticker", "returns"}),
-                     "returns": pd.Series(p.returns, index=range(-len(p.returns), 0), dtype=float)}
-    out = risk.build(inputs)
+        # Dated series align on the calendar; older clients without dates align on their most recent day.
+        dated = len(p.dates) == len(p.returns)
+        try:
+            index = pd.to_datetime(p.dates) if dated else range(-len(p.returns), 0)
+        except ValueError:
+            raise HTTPException(400, f"{t}: invalid date in returns history") from None
+        inputs[t] = {**p.model_dump(exclude={"ticker", "returns", "dates", "bench_returns"}),
+                     "returns": pd.Series(p.returns, index=index, dtype=float)}
+        if dated and len(p.bench_returns) == len(p.returns):
+            b = pd.Series(p.bench_returns, index=index, dtype=float)
+            bench = b if bench is None else bench.combine_first(b)
+    out = risk.build(inputs, bench)
     out["disclaimer"] = agents.DISCLAIMER
     return out
 

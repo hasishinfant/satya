@@ -93,6 +93,7 @@ def _price_stats(hist, idx_hist):
             i3m = float(ic.iloc[-1] / ic.iloc[-63] - 1)
     stats["beta"] = beta
     stats["idx_r3m"] = i3m
+    stats["idx_returns"] = irets if idx_hist is not None and len(idx_hist) > 30 else None
     return stats
 
 
@@ -304,8 +305,8 @@ def research(ticker: str) -> dict:
     result = {
         "meta": {"ticker": ticker, "name": name, "sector": sector, "industry": info.get("industry"),
                  "fetched_at": _now()},
-        "stats": {k: v for k, v in st.items() if k != "returns"},
-        "returns": st["returns"],
+        "stats": {k: v for k, v in st.items() if k not in ("returns", "idx_returns")},
+        "returns": st["returns"], "idx_returns": st["idx_returns"],
         "evidence": list(ev),
     }
     _CACHE[ticker] = (time.time(), result)
