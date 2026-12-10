@@ -205,8 +205,33 @@ def _mentions(text_l: str, alias_l: list[str]) -> bool:
     return any(re.search(r"\b" + re.escape(a) + r"\b", text_l) for a in alias_l)
 
 
-def screen(evidence: list[dict], aliases: list[str], online=True) -> dict:
+GUARD_THRESHOLD = 0.85
+_GUARD_CACHE: dict[str, float] = {}
+
+
+def guard_scores(evidence: list[dict], scorer) -> dict:
+    """Second layer: run an ML prompt-injection classifier over external text in parallel."""
+    from concurrent.futures import ThreadPoolExecutor
+    targets = [e for e in evidence if e.get("origin") == "user" or e.get("kind") == "news"]
+
+    def one(e):
+        clean, hidden = sanitize(e["text"])
+        text = clean + (" " + " ".join(hidden) if hidden else "")
+        if text in _GUARD_CACHE:
+            return e["id"], _GUARD_CACHE[text]
+        try:
+            score = scorer(text)
+            _GUARD_CACHE[text] = score
+            return e["id"], score
+        except Exception:
+            return e["id"], None
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return dict(ex.map(one, targets))
+
+
+def screen(evidence: list[dict], aliases: list[str], online=True, scores: dict | None = None) -> dict:
     """Split evidence into accepted / rejected with reasons. Mutates nothing in the input."""
+    scores = scores or {}
     accepted, rejected = [], []
     for e in evidence:
         e = dict(e)
@@ -220,6 +245,16 @@ def screen(evidence: list[dict], aliases: list[str], online=True) -> dict:
                 f'"{h}"' for h in inj[:3])
             if hidden:
                 e["reason"] += ". Hidden content found: " + "; ".join(hidden[:2])
+            e["text"] = clean[:400]
+            rejected.append(e)
+            continue
+        score = scores.get(e["id"])
+        if score is not None:
+            e["guard_score"] = round(score, 4)
+        if score is not None and score >= GUARD_THRESHOLD:
+            e["status"] = "QUARANTINED"
+            e["reason"] = (f"Prompt Guard 2 classifier rates this {score:.0%} likely to be a prompt-injection "
+                           f"or jailbreak attempt, so it was kept away from every agent.")
             e["text"] = clean[:400]
             rejected.append(e)
             continue

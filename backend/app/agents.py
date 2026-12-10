@@ -35,7 +35,8 @@ def evidence_block(accepted):
     lines = []
     for e in accepted:
         flags = f" flags={','.join(e.get('flags', []))}" if e.get("flags") else ""
-        lines.append(f'[{e["id"]}] (tier {e["tier"]}, {e["kind"]}, source: {e["source"]}{flags})\n{e["text"]}')
+        text = e["text"] if e["kind"] != "news" else e["text"][:420]
+        lines.append(f'[{e["id"]}] (tier {e["tier"]}, {e["kind"]}, source: {e["source"]}{flags})\n{text}')
     return "<evidence>\n" + "\n\n".join(lines) + "\n</evidence>"
 
 
@@ -133,24 +134,31 @@ def _offline_args(role, accepted):
 # ---------------------------------------------------------------- agents
 def debate(meta, accepted, meter, online):
     ev = evidence_block(accepted)
-    out = {}
-    for role, brief in ROLES.items():
-        if not online:
-            out[role] = _offline_args(role, accepted)
-            continue
+    if not online:
+        return {role: _offline_args(role, accepted) for role in ROLES}
+
+    def one(item):
+        role, brief = item
         system = (f"You are {brief}\nYou work on an AI equity research desk for Indian retail investors.\n"
                   f"{EVIDENCE_RULES}\n"
                   'Return JSON: {"arguments": [{"claim": str, "evidence_id": str, "quote": str}], '
                   '"strongest_point": str}. Give 3-5 arguments.')
         user = f"Company: {meta['name']} ({meta['ticker']}), sector: {meta['sector']}.\n\n{ev}"
         try:
-            out[role] = llm.chat_json(system, user, meter, big=True)
+            out = llm.chat_json(system, user, meter, model=llm.ROLE_MODELS[role])
+            out["model"] = out.pop("_model", llm.ROLE_MODELS[role])
+            return role, out
         except Exception as e:
-            out[role] = {"arguments": [], "error": str(e)}
-    return out
+            fb = _offline_args(role, accepted)
+            fb["error"] = f"LLM unavailable ({str(e)[:80]}); showing deterministic evidence picks instead."
+            return role, fb
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        return dict(ex.map(one, ROLES.items()))
 
 
-def judge(meta, accepted, verified_args, prior, prior_comps, meter, online):
+def judge(meta, accepted, verified_args, prior, prior_comps, meter, online, previous=None, new_evidence=None):
     if not online:
         p = prior
         drivers = [a for role in ("bull", "bear") for a in verified_args.get(role, [])[:2]]
@@ -163,7 +171,8 @@ def judge(meta, accepted, verified_args, prior, prior_comps, meter, online):
                                           "A sharp move in NIFTY or an RBI policy surprise"],
             "confidence_note": "Statistical prior only.",
         }
-    debate_txt = json.dumps({r: a for r, a in verified_args.items()}, ensure_ascii=False)
+    debate_txt = json.dumps({r: [{"claim": a["claim"], "evidence_id": a["evidence_id"], "quote": a["quote"]} for a in args]
+                             for r, args in verified_args.items()}, ensure_ascii=False)
     system = ("You are the JUDGE on an AI equity research desk. Weigh the Bull, Bear and Skeptic arguments "
               "(only citation-verified arguments are shown) plus the evidence, then commit to a calibrated forecast.\n"
               f"{EVIDENCE_RULES}\n"
@@ -172,11 +181,21 @@ def judge(meta, accepted, verified_args, prior, prior_comps, meter, online):
               'Return JSON: {"llm_probability": float 0-1 (probability the stock BEATS NIFTY 50 over 4 weeks), '
               '"thesis": str (3-4 sentences), "key_drivers": [{"claim": str, "evidence_id": str, "quote": str}], '
               '"what_would_change_my_mind": [str], "confidence_note": str}')
+    update = ""
+    if previous:
+        new_txt = "\n".join(f"[{e['id']}] {e['text'][:300]}" for e in (new_evidence or [])) or "none"
+        update = (f"\nUPDATE MODE. Your previous forecast for this stock was {previous['llm_probability']:.2f} with "
+                  f"thesis: \"{previous['thesis'][:500]}\"\nStart from {previous['llm_probability']:.2f}. Change it ONLY "
+                  f"because of the NEW evidence below, in the direction that evidence implies for this company and sector "
+                  f"(for example, a rate hike usually hurts rate-sensitive sectors). If the new evidence is irrelevant, keep "
+                  f"the same probability. State in the thesis what the new evidence changed and why.\n"
+                  f"NEW evidence since last run:\n{new_txt}\n")
     user = (f"Company: {meta['name']} ({meta['ticker']}), sector: {meta['sector']}.\n"
-            f"Statistical prior P(beat NIFTY, 4w) = {prior:.2f}; components: {json.dumps(prior_comps)}\n\n"
-            f"DEBATE (verified arguments):\n{debate_txt}\n\n{evidence_block(accepted)}")
+            f"Statistical prior P(beat NIFTY, 4w) = {prior:.2f}; components: {json.dumps(prior_comps)}\n{update}\n"
+            f"DEBATE (only citation-verified arguments; every quote below is verbatim from its evidence id):\n"
+            f"{debate_txt}\n\nCore data:\n{evidence_block([e for e in accepted if e['kind'] != 'news' or e['origin'] == 'user'])}")
     try:
-        return llm.chat_json(system, user, meter, big=True, temperature=0.1)
+        return llm.chat_json(system, user, meter, big=True, temperature=0.0)
     except Exception as e:
         return {"llm_probability": prior, "thesis": f"Judge unavailable ({e}); using statistical prior.",
                 "key_drivers": [], "what_would_change_my_mind": [], "confidence_note": "fallback"}
@@ -208,6 +227,7 @@ def explain(meta, forecast, thesis, rejected, change, meter, online, guard_log):
         out = llm.chat_json(system, user, meter, big=False, temperature=0.3)
     except Exception:
         return explain(meta, forecast, thesis, rejected, change, meter, False, guard_log)
+    out.pop("_model", None)
     for k in ("summary_en", "summary_hi"):
         out[k] = guard(out.get(k, ""), guard_log)
     return out

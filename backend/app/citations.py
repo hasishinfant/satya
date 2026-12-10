@@ -13,7 +13,7 @@ def _norm(s: str) -> str:
 
 def locate(quote: str, text: str):
     """Return (match_type, start, end) of quote inside text, or None."""
-    q, t = _norm(quote), _norm(text)
+    q, t = _norm(quote).rstrip(" .,;:"), _norm(text)
     if len(q) < 12:
         return None
     i = t.find(q)
@@ -29,9 +29,29 @@ def locate(quote: str, text: str):
     return None
 
 
+def locate_elided(quote: str, text: str):
+    """Quotes like 'A ... B' are valid only if every fragment appears in the source, in order."""
+    parts = [p.strip() for p in re.split(r"\.\.\.|…", quote) if len(p.strip()) >= 8]
+    if len(parts) < 2:
+        return None
+    t, pos = _norm(text), 0
+    for p in parts:
+        frag = _norm(p).strip(" .,;:")
+        i = t.find(frag, pos)
+        if i < 0:
+            return None
+        pos = i + len(frag)
+    return ("elided", 0, pos)
+
+
 def verify(claims: list[dict], evidence: dict[str, dict]) -> tuple[list[dict], list[dict]]:
     ok, dropped = [], []
-    for c in claims or []:
+    if not isinstance(claims, list):
+        claims = []
+    for c in claims:
+        if not isinstance(c, dict):
+            dropped.append({"claim": str(c)[:200], "evidence_id": "", "quote": "", "why": "no citation given"})
+            continue
         eid = str(c.get("evidence_id", "")).strip()
         quote = str(c.get("quote", "")).strip().strip('"')
         claim = str(c.get("claim", "")).strip()
@@ -41,7 +61,7 @@ def verify(claims: list[dict], evidence: dict[str, dict]) -> tuple[list[dict], l
         if not e:
             dropped.append({**c, "why": f"cites {eid or 'nothing'}, which is not in the accepted evidence"})
             continue
-        loc = locate(quote, e["text"])
+        loc = locate(quote, e["text"]) or locate_elided(quote, e["text"])
         if not loc:
             dropped.append({**c, "why": f"quote not found in {eid}"})
             continue

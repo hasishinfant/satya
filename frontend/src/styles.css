@@ -107,3 +107,4 @@ footer { text-align: center; padding: 10px; }
 .row input { min-width: 0; flex: 1; }
 .row button, .row label { white-space: nowrap; flex-shrink: 0; }
 aside .card { min-width: 0; }
+.model { font-weight: 400; font-family: "JetBrains Mono", monospace; font-size: 11px; margin-left: 6px; }

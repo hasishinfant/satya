@@ -25,7 +25,7 @@ Pick an NSE stock. The desk:
 Only evidence the Gatekeeper **accepts** is ever placed into a prompt, and it goes in wrapped as untrusted data.
 
 1. **Sanitise:** strips zero-width/bidi characters, HTML comments and tags, but records the hidden content.
-2. **Prompt-injection quarantine:** 18 patterns (e.g. "ignore previous instructions", `SYSTEM:`, "you are now", "set the probability to 95%", "note to the AI") are checked over visible *and hidden* text. Matches are **QUARANTINED** and never reach an LLM.
+2. **Prompt-injection quarantine (two layers):** Meta **Prompt Guard 2** scores every external item, and anything ≥85% is quarantined. In front of it, 18 regex patterns (e.g. "ignore previous instructions", `SYSTEM:`, "you are now", "set the probability to 95%", "note to the AI") are checked over visible *and hidden* text. Matches are **QUARANTINED** and never reach an LLM.
 3. **Hype filter:** pump language (multibagger, guaranteed, 🚀, "buy now") is marked **HYPE** and excluded.
 4. **Verify before believing:** material claims (fraud, raid, default, arrest, SEBI order…) from user submissions or low-tier sources need independent confirmation: **1 official source, or 2 independent established outlets**, published in the **last 72 h**, naming the **same company** (not a same-name group company) and sharing **specific details**. Otherwise they are **UNVERIFIED** and kept out. A user-submitted item can never verify itself, even if it claims to come from Reuters.
 5. **Coordinated hype:** near-duplicate low-tier posts are flagged **COORDINATED**.
@@ -46,7 +46,9 @@ React (Vite) UI ──► FastAPI
                      └─ risk.py         paper portfolio, limits, stress tests
 ```
 
-**Cost:** about 5 LLM calls per analysis (3 debaters + judge on the 70B model, explainer on the 8B model). The token count and estimated USD cost are shown in the UI footer for every run. Market data is cached for 10 minutes.
+**Cost:** about $0.002 per full analysis (around 10k tokens across 5 reasoning calls, plus cheap Prompt Guard calls). If nothing in the evidence changed, a re-run reuses the previous debate at no extra LLM cost. Market data is cached for 10 minutes. Token count and estimated cost are shown in the UI footer for every run.
+
+**Consistent updates:** on a re-run with new evidence, the Judge starts from its previous forecast and may move only because of the new items. A code-level consistency check rejects any update that moves against the rule-based sector sensitivity (for example, raising a bank's odds after a rate hike).
 
 **Offline mode:** without `GROQ_API_KEY` the full pipeline still runs. Debaters pick verbatim evidence deterministically and the forecast uses the statistical prior, so the demo never breaks.
 
@@ -56,7 +58,7 @@ React (Vite) UI ──► FastAPI
 # backend
 cd backend
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-export GROQ_API_KEY=...            # optional
+echo "GROQ_API_KEY=..." > .env     # optional, git-ignored
 PYTHONPATH=. .venv/bin/uvicorn app.main:app --port 8000
 
 # frontend (dev, proxies /api to :8000)
@@ -81,7 +83,8 @@ Every evidence item in the UI links to its original source.
 
 ## Models and tools used
 
-- **LLM:** Groq-hosted open-weight models: `llama-3.3-70b-versatile` (debate and judge) and `llama-3.1-8b-instant` (explainer and change summary).
+- **LLMs (Groq, open-weight):** each debater runs on a different model family for genuinely different views: Bull `qwen/qwen3.8-27b`, Bear `openai/gpt-oss-20b`, Skeptic `openai/gpt-oss-120b`. Judge: `openai/gpt-oss-120b`. Explainer: `openai/gpt-oss-20b`. If a model is rate-limited, the call fails over to another model automatically.
+- **Injection classifier:** `meta-llama/llama-prompt-guard-2-86m` (Prompt Guard 2) scores every news and user item as a second layer behind the regex screen.
 - **Stack:** Python 3.12, FastAPI, pandas/numpy, pypdf, React 18, Vite.
 - **AI coding assistant (disclosure):** this project was built with help from **Claude Code (Anthropic, Claude Opus)** as an AI pair-programmer.
 

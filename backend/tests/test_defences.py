@@ -70,3 +70,18 @@ def test_risk_limits_respected():
     assert all(pos["weight"] <= risk.LIMITS["max_position"] + 1e-9 for pos in p["positions"])
     assert all(w <= risk.LIMITS["max_sector"] + 1e-9 for w in p["sector_weights"].values())
     assert p["invested"] <= 1
+
+
+def test_elided_quote_needs_every_fragment_in_order():
+    evidence = {"E1": {"text": "Trailing P/E is 18.90; price-to-book is 2.19; return on equity is 11.0%.", "source": "s", "url": "", "tier": 1}}
+    ok, bad = citations.verify([
+        {"claim": "ok", "evidence_id": "E1", "quote": "Trailing P/E is 18.90; ... return on equity is 11.0%"},
+        {"claim": "bad", "evidence_id": "E1", "quote": "Trailing P/E is 18.90; ... return on equity is 25.0%"},
+    ], evidence)
+    assert [c["claim"] for c in ok] == ["ok"] and len(bad) == 1
+
+
+def test_malformed_claims_never_crash():
+    ok, bad = citations.verify(["a bare string claim", {"claim": ""}], {})
+    assert ok == [] and len(bad) == 1
+    assert citations.verify(None, {}) == ([], [])

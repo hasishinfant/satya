@@ -345,6 +345,7 @@ export default function App() {
                   </div>
                 </div>
                 <Gauge p={f.probability} />
+                {res.consistency_check && <div className="notes small">🛡️ Consistency check: {res.consistency_check}</div>}
                 <details>
                   <summary>Statistical prior: how it was built</summary>
                   <ul>{f.prior_components.map((c) => <li key={c.factor}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={open} />}</li>)}</ul>
@@ -365,7 +366,7 @@ export default function App() {
               <section className="debate">
                 {['bull', 'bear', 'skeptic'].map((r) => (
                   <div key={r} className={'card agent ' + r}>
-                    <h3>{r === 'bull' ? '🐂 Bull' : r === 'bear' ? '🐻 Bear' : '🔍 Skeptic'}</h3>
+                    <h3>{r === 'bull' ? '🐂 Bull' : r === 'bear' ? '🐻 Bear' : '🔍 Skeptic'} {res.debate[r].model && <span className="muted small model">{res.debate[r].model}</span>}</h3>
                     {res.debate[r].error && <div className="err small">{res.debate[r].error}</div>}
                     <ul className="claims">{res.debate[r].arguments.map((c, i) => <Claim key={i} c={c} onOpen={open} />)}</ul>
                     {res.debate[r].arguments.length === 0 && <p className="muted small">No verified arguments.</p>}
@@ -406,7 +407,7 @@ export default function App() {
 
           {res && (
             <section className="card eng muted small">
-              Run #{res.run_number} · {res.mode} {res.models && `· ${res.models.debate_judge} / ${res.models.explainer}`} · {res.cost.llm_calls} LLM calls · {res.cost.tokens_in + res.cost.tokens_out} tokens · ~${res.cost.est_cost_usd} · {res.cost.total_seconds}s
+              Run #{res.run_number} · {res.mode} {res.models && `· judge ${res.models.judge} · explainer ${res.models.explainer} · injection classifier ${res.models.injection_classifier}`} · {res.cost.llm_calls} LLM calls · {res.cost.tokens_in + res.cost.tokens_out} tokens · ~${res.cost.est_cost_usd} · {res.cost.total_seconds}s{res.cost.reused_debate && ' · no new evidence since last run, so the debate was reused (no extra LLM cost)'}
               {res.guardrails.rewrites.length > 0 && <> · guardrail rewrites: {res.guardrails.rewrites.join(', ')}</>}
             </section>
           )}
