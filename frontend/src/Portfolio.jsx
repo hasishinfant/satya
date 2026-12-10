@@ -14,7 +14,7 @@ export function Portfolio({ p }) {
         <div><span>Invested</span><b>{pct(p.invested, 1)}</b></div>
         <div><span>Cash</span><b>{pct(p.cash, 1)}</b></div>
         <div><span>Hist. drawdown</span><b>{pct(p.historical_drawdown, 1)}</b></div>
-        <div><span>Limits</span><b className="small">≤{pct(p.limits.max_position)} stock · ≤{pct(p.limits.max_sector)} sector · ≤{pct(p.limits.max_drawdown)} DD · ≤{pct(p.limits.target_vol)} vol · enter above {pct(p.limits.min_prob)}</b></div>
+        <div><span>Limits</span><b className="small">≤{pct(p.limits.max_position)} stock · ≤{pct(p.limits.max_sector)} sector · ≤{pct(p.limits.max_drawdown)} DD · ≤{pct(p.limits.target_vol)} vol · bet only above {pct(p.limits.min_prob)} with a tested edge</b></div>
       </div>
       {r && r.days > 0 && (
         <div className="kpis risk-kpis">

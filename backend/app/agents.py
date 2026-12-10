@@ -285,8 +285,9 @@ def change_explanation(prev, cur, new_accepted, new_rejected, meter, online):
     if not prev:
         return None
     dp = cur["probability"] - prev["probability"]
-    base = (f"Forecast moved from {prev['probability']:.0%} to {cur['probability']:.0%} "
-            f"({dp * 100:+.1f} pp); direction {prev['direction']} → {cur['direction']}.")
+    turned = f" Direction changed from {prev['direction']} to {cur['direction']}." if prev["direction"] != cur["direction"] else ""
+    base = (f"Forecast unchanged at {cur['probability']:.0%}." if abs(dp) < 0.005 else
+            f"Forecast moved from {prev['probability']:.0%} to {cur['probability']:.0%} ({dp * 100:+.0f} pp).") + turned
     new_ids = {e["id"] for e in new_accepted}
     for c in cur.get("prior_components", []):
         if c.get("evidence_id") in new_ids:
@@ -322,8 +323,9 @@ def finalize_probability(llm_p, prior):
         llm_p = prior
     p = 0.5 * llm_p + 0.5 * prior
     p = max(0.2, min(0.8, p))
+    p = round(p, 2)  # whole percent: every screen (Python and JavaScript rounding) shows the same number
     direction = "outperform" if p >= 0.55 else "underperform" if p <= 0.45 else "neutral"
-    return round(p, 3), round(llm_p, 3), direction
+    return p, round(llm_p, 3), direction
 
 
 _SUPPORT_CACHE: dict[str, tuple[bool, str]] = {}  # shortcut: per-process, cleared at 2000 entries

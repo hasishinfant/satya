@@ -389,3 +389,15 @@ def test_llm_budget_counts_the_data_download(client, monkeypatch):
     monkeypatch.setattr(llm, "CostMeter", meter)
     pipeline.run_analysis("TEST.NS")
     assert seen["left"] <= llm.RUN_BUDGET_SECONDS - 0.3  # a slow download leaves less time for the models
+
+
+def test_the_headline_number_and_the_sentence_always_agree():
+    p, _, _ = agents.finalize_probability(0.51, 0.50)  # 50.5% used to show as 51% on screen and 50% in text
+    assert p == round(p, 2) and f"{p:.0%}" == f"{round(p * 100)}%"
+
+
+def test_an_unchanged_forecast_says_so():
+    prev = {"probability": 0.5, "direction": "neutral"}
+    text = agents.change_explanation(prev, {"probability": 0.5, "direction": "neutral", "prior_components": []},
+                                     [], [], None, False)
+    assert text.startswith("Forecast unchanged at 50%") and "neutral → neutral" not in text
