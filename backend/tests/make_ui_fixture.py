@@ -12,13 +12,14 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).par
 os.environ.pop("GROQ_API_KEY", None)
 os.environ["ANALYZE_PER_MINUTE"] = os.environ["WRITES_PER_MINUTE"] = "1000"
 
-from conftest import fake_research  # noqa: E402
+from conftest import PAGES, fake_research  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app import data, llm, main  # noqa: E402
 
 data.research = fake_research
 data.search_news = lambda *a, **k: []
+data.page_text = lambda url: (200, PAGES[url]) if url in PAGES else (404, "")
 llm.available = lambda: False
 OUT = Path(__file__).resolve().parents[2] / "frontend" / "src" / "test" / "fixture.json"
 

@@ -10,12 +10,13 @@ claim downstream can be traced back to a passage.
 
 import logging
 import math
+import re
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, urljoin, urlparse
 
 import httpx
 import numpy as np
@@ -178,6 +179,38 @@ def _google_news(query: str, limit: int = 8) -> list[dict]:
         if len(out) >= limit:
             break
     return out
+
+
+PAGE_MAX_BYTES = 2_000_000
+_SCRIPT_STYLE = re.compile(r"<(script|style|noscript)\b.*?</\1\s*>", re.I | re.S)
+_TAG = re.compile(r"<[^>]+>")
+
+
+def page_text(url: str) -> tuple[int, str]:
+    """(HTTP status, visible text) of a page on a tier-1/2 domain; status 0 when it could not be opened.
+
+    Only allow-listed news and official domains are ever fetched, and every redirect must stay on one,
+    so a submitted link cannot make the server call an internal or arbitrary address."""
+    for _ in range(4):  # the page plus up to three redirects
+        parts = urlparse(url)
+        if parts.scheme not in ("http", "https") or tier_for(url=url, trust_name=False) > 2:
+            return 0, ""
+        try:
+            with llm.HTTP.stream("GET", url, timeout=8, headers={"User-Agent": "Mozilla/5.0"}) as r:
+                if r.is_redirect and "location" in r.headers:
+                    url = urljoin(url, r.headers["location"])
+                    continue
+                body = bytearray()
+                for chunk in r.iter_bytes():
+                    body += chunk
+                    if len(body) > PAGE_MAX_BYTES:
+                        break
+                html = bytes(body[:PAGE_MAX_BYTES]).decode(r.encoding or "utf-8", errors="replace")
+                return r.status_code, re.sub(r"\s+", " ", _TAG.sub(" ", _SCRIPT_STYLE.sub(" ", html))).strip()
+        except (httpx.HTTPError, ValueError) as e:  # unreachable is reported, never trusted
+            log.warning("link check failed for %s: %s", url, e)
+            return 0, ""
+    return 0, ""
 
 
 def search_news(query: str, limit: int = 10) -> list[dict]:

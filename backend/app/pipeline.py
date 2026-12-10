@@ -301,13 +301,51 @@ def run_analysis(
         reused=found.reused,
     )
     step("explain", status="running")
-    found.thesis = agents.guard(found.judgement.get("thesis", ""), run.guard_log)
-    found.explanation, found.change = _explain_and_change(run, case, f, found.thesis, found.consistency)
+    figures = _figures(case, f, res["stats"], found.consistency)
+    thesis = agents.guard(found.judgement.get("thesis", ""), run.guard_log)
+    found.thesis = _checked(thesis, figures, "thesis", found) or ""
+    found.explanation, change = _explain_and_change(run, case, f, found.thesis, found.consistency)
+    found.change = _checked(change, figures, "what changed", found)
+    for k in ("summary_en", "summary_hi"):
+        if k in found.explanation:
+            found.explanation[k] = _checked(found.explanation[k], figures, "explainer", found)
 
     result = _result(run, case, res["stats"], found)
     result["memo"] = _memo(run, result["run_number"], case, found, evidence)
     result["position"] = _position(run.ticker, f, res)
     return result
+
+
+def _figures(case: Case, forecast: dict, stats: dict, consistency: str | None) -> str:
+    """Every figure the thesis and explanations may state: the evidence the desk saw, the numbers it
+    computed (also as percentages) and the code-written summary of what changed."""
+    prev = case.prev["forecast"] if case.prev else None
+    nums: list[str] = []
+
+    def walk(v: object) -> None:
+        if isinstance(v, bool):
+            return
+        if isinstance(v, (int, float)):
+            nums.extend((f"{v}", f"{v * 100:.2f}", f"{(1 - v) * 100:.2f}"))  # 0.45 is also "45%" and "55% against"
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+
+    walk([forecast, stats, prev, case.prior])
+    told = agents.change_summary(prev, forecast, case.new_accepted, case.new_rejected) or ""
+    return " ".join([e["text"] for e in case.accepted + case.rejected] + nums + [told, consistency or ""])
+
+
+def _checked(text: str | None, figures: str, author: str, found: Findings) -> str | None:
+    """The text without sentences that state an invented figure; those count as caught hallucinations."""
+    if not text:
+        return text
+    kept, dropped = citations.unsupported_sentences(text, figures, author)
+    found.dropped = [*found.dropped, *dropped]
+    return kept
 
 
 def _research_summary(meta: dict, evidence: list[dict]) -> dict:

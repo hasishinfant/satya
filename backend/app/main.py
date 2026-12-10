@@ -93,10 +93,11 @@ SAMPLES = [
         "label": "Real shock: RBI rate hike",
         "ticker": "MARKET",
         "source": "RBI",
-        "url": "https://www.rbi.org.in",
-        "title": "RBI raises repo rate by 50 basis points to curb inflation",
-        "body": "The Reserve Bank of India's Monetary Policy Committee raised the policy repo rate by 50 basis points "
-        "with immediate effect, citing persistent inflation. The stance was changed to withdrawal of accommodation.",
+        "url": "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=64116",
+        "title": "RBI raises repo rate by 50 bps to 6.00 per cent",
+        "body": "The Monetary Policy Committee voted to increase the policy repo rate by 50 bps to 6.00 per cent. "
+        "The standing deposit facility rate stands adjusted at 5.75 per cent and the marginal standing facility "
+        "rate at 6.25 per cent. The MPC retained the stance of calibrated tightening.",
     },
     {
         "label": "Fake shock: fraud rumour",

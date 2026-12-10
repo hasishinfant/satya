@@ -8,7 +8,7 @@ import json
 
 import httpx
 import pytest
-from conftest import fake_research
+from conftest import RBI_RELEASE, fake_research
 from test_api import analyze, feed_item
 
 from app import agents, data, llm
@@ -256,7 +256,7 @@ def test_update_rejected_by_the_consistency_check_still_adds_up(client, online):
         1,
         title="RBI raises repo rate by 50 basis points",
         source="RBI",
-        url="https://www.rbi.org.in/x",
+        url=RBI_RELEASE,
         ticker="MARKET",
     )
     # Against the evidence: the judge raises a bank's odds after a rate hike.
@@ -356,3 +356,42 @@ def test_judge_reasons_lean_when_the_debate_was_rate_limited(client, online, mon
     res = analyze(client)
     assert online["deep"] is False
     assert res["degraded"]["agents"] == ["bear"]
+
+
+# ---------------------------------------------------------------- figures in free text
+def test_invented_figures_in_thesis_and_explanations_are_dropped(client, online, monkeypatch):
+    online["judge"] = {
+        "reasoning_steps": [GOOD],
+        "key_drivers": [],
+        "thesis": "The mandate should lift fee income. Net profit will jump 47.5% next quarter. "
+        "Its 3-month return is +6.0%.",
+    }
+    monkeypatch.setattr(
+        agents,
+        "explain",
+        lambda case, f, thesis, change, run: {
+            "summary_en": f"The desk gives {f['probability']:.0%} odds. Analysts see a ₹2,345 target.",
+            "summary_hi": "लक्ष्य ₹2,345 है। जोखिम मध्यम है।",
+            "jargon": [],
+        },
+    )
+    monkeypatch.setattr(agents, "change_explanation", lambda *a: "Nothing new was added. Yet odds rose 12.5 pp.")
+    res = analyze(client)
+
+    assert res["thesis"] == "The mandate should lift fee income. Its 3-month return is +6.0%."
+    assert res["explanation"]["summary_en"] == f"The desk gives {res['forecast']['probability']:.0%} odds."
+    assert res["explanation"]["summary_hi"] == "जोखिम मध्यम है।"
+    assert res["change"] == "Nothing new was added."
+    caught = {(d["agent"], d["why"].split(", which")[0]) for d in res["citations"]["dropped_as_hallucination"]}
+    assert caught == {("thesis", "states 47.5%"), ("explainer", "states ₹2,345"), ("what changed", "states 12.5 pp")}
+
+
+def test_offline_texts_pass_the_figure_check(client):
+    first = analyze(client)
+    hike = feed_item(
+        client, 1, title="RBI raises repo rate by 50 bps to 6.00 per cent", url=RBI_RELEASE, ticker="MARKET"
+    )
+    second = analyze(client, [hike], first["memo"])
+    for res in (first, second):
+        assert res["citations"]["dropped_as_hallucination"] == []
+        assert res["change"] is None or res["change"].strip()

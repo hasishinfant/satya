@@ -428,6 +428,71 @@ def guard_scores(evidence: list[dict], scorer: Callable[[str], float]) -> dict[s
         return dict(ex.map(one, targets))
 
 
+LINK_MAX_MISSING = 0.15  # share of the item's key words the page may lack (wording differs: "raises" vs "increase")
+_LINK_CACHE: dict[tuple[str, str], dict] = {}  # shortcut: per-process, cleared at 500 entries
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _figures(text: str) -> set[float]:
+    """The numbers a text states, as values ("6.00" == "6"); years are left out, dates are written many ways."""
+    out = set()
+    for n in _NUMBER.findall(text):
+        v = float(n.replace(",", ""))
+        if not (1900 <= v <= 2100 and "." not in n):
+            out.add(v)
+    return out
+
+
+def link_check(url: str, text: str) -> dict:
+    """Does the linked page exist and say what the item claims? A trusted domain alone proves nothing:
+    anyone can paste rbi.org.in/made-up-page above a made-up headline.
+    Confirmed only if the page opens, states every number in the item and uses nearly all of its key words."""
+    key = (url, text)
+    if key in _LINK_CACHE:
+        return _LINK_CACHE[key]
+    status, page = data.page_text(url)
+    page_l = page.lower()
+    terms = [k.lower().strip(".-") for k in _keywords(text, 40)]
+    missing_terms = [t for t in terms if not re.search(r"\b" + re.escape(t) + r"\b", page_l)]
+    missing_numbers = sorted(_figures(text) - _figures(page))
+    if status == 0:
+        result = {"status": "unreachable", "detail": "the linked page could not be opened"}
+    elif status != 200:
+        result = {"status": "not found", "detail": f"the linked page returned HTTP {status}"}
+    elif missing_numbers or len(missing_terms) > max(1, LINK_MAX_MISSING * len(terms)):
+        shown = [f"{n:g}" for n in missing_numbers[:3]] + missing_terms[:3]
+        result = {"status": "does not match", "detail": "the linked page does not mention " + ", ".join(shown)}
+    else:
+        result = {"status": "confirmed", "detail": "the linked page states the same figures and facts"}
+    if len(_LINK_CACHE) > 500:
+        _LINK_CACHE.clear()
+    _LINK_CACHE[key] = result
+    return result
+
+
+def check_links(evidence: list[dict]) -> dict[str, dict]:
+    """Link checks, in parallel, for submitted items whose link is on an official or established domain."""
+    targets = [e for e in evidence if e.get("origin") == "user" and e["tier"] <= 2 and e.get("url")]
+    if not targets:
+        return {}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        return dict(
+            zip([e["id"] for e in targets], ex.map(lambda e: link_check(e["url"], e["text"]), targets), strict=True)
+        )
+
+
+def _apply_link(e: dict, link: dict | None) -> None:
+    """A link that is missing or says something else counts for nothing: the item drops to tier 3."""
+    if not link:
+        return
+    e["link_check"] = link
+    if link["status"] == "confirmed":
+        e["flags"].append("link checked: " + link["detail"])
+    else:
+        e["tier"] = 3
+        e["flags"].append(f"link {link['status']}: {link['detail']}, so it is treated as tier 3")
+
+
 def _reject(e: dict, status: str, reason: str, rejected: list, truncate: bool = False) -> None:
     e["status"], e["reason"] = status, reason
     if truncate:
@@ -516,12 +581,14 @@ def _accept(e: dict, mtypes: list[str], macro: bool, accepted: list[dict]) -> No
 def screen(evidence: list[dict], aliases: list[str], online: bool = True, scores: dict | None = None) -> dict:
     """Split evidence into accepted / rejected with reasons. Does not mutate the input."""
     scores = scores or {}
+    links = check_links(evidence) if online else {}
     accepted: list[dict] = []
     rejected: list[dict] = []
     for original in evidence:
         e = dict(original)
         clean, hidden = sanitize(e["text"])
         e["text"], e["flags"] = clean, []
+        _apply_link(e, links.get(e["id"]))
         score = scores.get(e["id"])
         if score is not None:
             e["guard_score"] = round(score, 4)
@@ -544,7 +611,9 @@ def screen(evidence: list[dict], aliases: list[str], online: bool = True, scores
                 "UNVERIFIED",
                 f"Material {', '.join(mt) if mt else 'macro'} claim from a tier-{e['tier']} source with no "
                 f"independent confirmation from an official or established outlet "
-                f"({e['corroboration']['independent_sources']} matching sources found). Kept out until verified.",
+                f"({e['corroboration']['independent_sources']} matching sources found)"
+                + (f"; {e['link_check']['detail']}" if "link_check" in e else "")
+                + ". Kept out until verified.",
                 rejected,
             )
             continue

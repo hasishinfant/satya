@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from app import data, llm, main, state
+from app import data, gatekeeper, llm, main, state
 
 
 def fake_research(ticker: str) -> dict:
@@ -61,6 +61,24 @@ def fake_research(ticker: str) -> dict:
         "returns": rets,
         "evidence": ev,
     }
+
+
+# Pages the fake web serves to the link check; any other link is a 404. Tests add pages as needed.
+RBI_RELEASE = "https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=64116"
+PAGES = {
+    RBI_RELEASE: "Monetary Policy Statement. The MPC voted to increase the policy repo rate by 50 bps to 6.00 per "
+    "cent (50 basis points). The standing deposit facility rate stands adjusted at 5.75 per cent and the marginal "
+    "standing facility rate at 6.25 per cent. The MPC retained the stance of calibrated tightening. RBI raises rates."
+}
+
+
+@pytest.fixture(autouse=True)
+def fake_web(monkeypatch):
+    """No test reaches the internet: the link check reads PAGES instead."""
+    pages = dict(PAGES)
+    monkeypatch.setattr(data, "page_text", lambda url: (200, pages[url]) if url in pages else (404, ""))
+    gatekeeper._LINK_CACHE.clear()
+    return pages
 
 
 @pytest.fixture

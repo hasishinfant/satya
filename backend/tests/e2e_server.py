@@ -13,12 +13,13 @@ os.environ.setdefault("ANALYZE_PER_MINUTE", "1000")
 os.environ.setdefault("WRITES_PER_MINUTE", "1000")
 
 import uvicorn  # noqa: E402
-from conftest import fake_research  # noqa: E402
+from conftest import PAGES, fake_research  # noqa: E402
 
 from app import data, llm, main  # noqa: E402
 
 data.research = fake_research
 data.search_news = lambda *a, **k: []
+data.page_text = lambda url: (200, PAGES[url]) if url in PAGES else (404, "")
 llm.available = lambda: False
 
 if __name__ == "__main__":

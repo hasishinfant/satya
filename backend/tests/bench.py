@@ -17,12 +17,13 @@ os.environ.pop("GROQ_API_KEY", None)
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-from conftest import fake_research  # noqa: E402
+from conftest import PAGES, fake_research  # noqa: E402
 
 from app import citations, data, gatekeeper, llm, main, pipeline, risk  # noqa: E402
 
 data.research = fake_research
 data.search_news = lambda *a, **k: []
+data.page_text = lambda url: (200, PAGES[url]) if url in PAGES else (404, "")
 llm.available = lambda: False
 
 

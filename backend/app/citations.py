@@ -132,3 +132,23 @@ def verify(claims: list[dict], evidence: dict[str, dict], keep: tuple[str, ...] 
             }
         )
     return ok, dropped
+
+
+SENTENCE_END = re.compile(r"(?<=[.!?।])\s+")
+
+
+def unsupported_sentences(text: str, pool: str, author: str) -> tuple[str, list[dict]]:
+    """Free text (a thesis, an explanation) keeps only sentences whose data numbers appear in `pool`:
+    the accepted evidence plus the forecast's own figures. A sentence with an invented figure is dropped
+    and reported like any other hallucination."""
+    if not isinstance(text, str) or not text.strip():
+        return text, []
+    kept, dropped = [], []
+    for sentence in SENTENCE_END.split(text.strip()):
+        made_up = unsupported_numbers(sentence, pool)
+        if made_up:
+            why = f"states {', '.join(made_up[:3])}, which is in no accepted evidence or forecast figure"
+            dropped.append({"agent": author, "claim": sentence, "evidence_id": "", "quote": "", "why": why})
+        else:
+            kept.append(sentence)
+    return " ".join(kept), dropped
