@@ -68,7 +68,7 @@ def _feed_evidence(ticker: str, feed: list[dict]) -> list[dict]:
     """Judge/user feed items for this ticker or the whole market, as evidence chunks."""
     return [{
         "id": f["id"], "kind": "feed", "source": f["source"] or "User submission", "url": f["url"],
-        "tier": data.tier_for(f["source"], f["url"]), "published": f["added_at"],
+        "tier": data.tier_for(f["source"], f["url"], trust_name=False), "published": f["added_at"],
         "text": (f["title"].rstrip(".") + ". " + f["body"]).strip(), "origin": "user",
     } for f in feed if f["ticker"] in ("MARKET", "", ticker)]
 
@@ -201,13 +201,14 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
         if progress:
             progress(stage, **details)
 
+    started = time.time()  # the host's time limit counts from here, so the LLM budget does too
     step("research", status="running")
     try:
         res = data.research(ticker)
     except Exception as e:  # yfinance raises many types; surface one clean error
         raise AnalysisError(f"Could not fetch market data for {ticker}: {e}") from e
     meta, stats = res["meta"], res["stats"]
-    run = Run(ticker=meta["ticker"], online=llm.available())
+    run = Run(ticker=meta["ticker"], online=llm.available(), meter=llm.CostMeter(start=started), started=started)
     evidence = [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker, feed or [])
 
     step("research", status="done", items=len(evidence), name=meta["name"],

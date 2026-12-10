@@ -347,3 +347,45 @@ def test_only_a_band_that_beat_nifty_on_unseen_dates_counts_as_an_edge():
     # overlapping 4-week windows are counted once: the interval is wider than naive counting would give
     lo, hi = scenarios._wilson(middle["observed"] * middle["n"], middle["n"])
     assert middle["interval"][1] - middle["interval"][0] > 1.9 * (hi - lo)
+
+
+def test_a_typed_source_name_cannot_make_a_user_item_official():
+    from app.pipeline import _feed_evidence
+    items = [{"id": "F1", "title": "RBI cuts repo rate by 100 basis points", "body": "", "source": "RBI", "url": "",
+              "ticker": "MARKET", "added_at": ""},
+             {"id": "F2", "title": "Reliance Industries multibagger, guaranteed 300% returns", "body": "", "source": "NSE",
+              "url": "https://www.nseindia.com/", "ticker": "MARKET", "added_at": ""}]
+    ev = _feed_evidence("RELIANCE.NS", items)
+    assert ev[0]["tier"] == 3  # "RBI" typed by the user proves nothing
+    out = {e["id"]: e for e in (lambda o: o["accepted"] + o["rejected"])(screen(ev))}
+    assert out["F1"]["status"] == "UNVERIFIED"  # an unproven macro claim no longer moves the forecast
+    assert out["F2"]["status"] == "HYPE"  # even with an official-looking link, pump language is kept out
+
+
+def test_lookalike_domains_are_not_trusted():
+    from app import data
+    assert data.tier_for("", "https://fakerbi.org.in/circular") == 3
+    assert data.tier_for("", "https://reuters.com.evil.net/story") == 3
+    assert data.tier_for("", "https://economictimes.evil.net/story") == 3
+    assert data.tier_for("", "https://www.rbi.org.in/circular") == 1
+    assert data.tier_for("", "https://economictimes.indiatimes.com/markets") == 2
+
+
+def test_llm_budget_counts_the_data_download(client, monkeypatch):
+    import time
+
+    from app import llm, pipeline
+    fast, seen, real = pipeline.data.research, {}, llm.CostMeter
+
+    def slow(ticker):
+        time.sleep(0.3)
+        return fast(ticker)
+
+    def meter(*a, **k):
+        m = real(*a, **k)
+        seen["left"] = m.remaining()
+        return m
+    monkeypatch.setattr(pipeline.data, "research", slow)
+    monkeypatch.setattr(llm, "CostMeter", meter)
+    pipeline.run_analysis("TEST.NS")
+    assert seen["left"] <= llm.RUN_BUDGET_SECONDS - 0.3  # a slow download leaves less time for the models

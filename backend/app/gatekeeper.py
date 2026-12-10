@@ -295,7 +295,7 @@ def _mentions(text_l: str, alias_l: list[str]) -> bool:
 
 
 GUARD_THRESHOLD = 0.85
-_GUARD_CACHE: dict[str, float] = {}
+_GUARD_CACHE: dict[str, float] = {}  # shortcut: per-process, cleared at 5000 entries
 
 
 def guard_scores(evidence: list[dict], scorer) -> dict:
@@ -310,6 +310,8 @@ def guard_scores(evidence: list[dict], scorer) -> dict:
             return e["id"], _GUARD_CACHE[text]
         try:
             score = scorer(text)
+            if len(_GUARD_CACHE) > 5000:
+                _GUARD_CACHE.clear()
             _GUARD_CACHE[text] = score
             return e["id"], score
         except Exception:  # classifier is a second layer; regex screening still applies
@@ -389,7 +391,7 @@ def screen(evidence: list[dict], aliases: list[str], online: bool = True, scores
         if hidden:
             e["flags"].append("hidden content stripped")
         hype = hype_hits(clean)
-        if hype and e["tier"] >= 2:
+        if hype and (e["tier"] >= 2 or e.get("origin") == "user"):  # a user can link any page
             _reject(e, "HYPE", "Promotional / pump language: " + ", ".join(f'"{h}"' for h in hype[:3]), rejected)
             continue
 

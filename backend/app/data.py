@@ -25,10 +25,10 @@ CACHE_SECONDS = 600
 
 T1_DOMAINS = ("nseindia.com", "bseindia.com", "rbi.org.in", "sebi.gov.in", "pib.gov.in", "mca.gov.in")
 T2_DOMAINS = (
-    "reuters.com", "bloomberg.com", "economictimes", "livemint.com", "business-standard.com",
+    "reuters.com", "bloomberg.com", "economictimes.indiatimes.com", "livemint.com", "business-standard.com",
     "moneycontrol.com", "thehindubusinessline.com", "financialexpress.com", "cnbctv18.com",
     "ndtvprofit.com", "ft.com", "wsj.com", "thehindu.com", "indianexpress.com", "hindustantimes.com",
-    "yahoo.com", "zeebiz.com", "businesstoday.in", "timesofindia",
+    "yahoo.com", "zeebiz.com", "businesstoday.in", "timesofindia.indiatimes.com",
 )
 T2_NAMES = (
     "reuters", "bloomberg", "economic times", "mint", "business standard", "moneycontrol",
@@ -38,13 +38,19 @@ T2_NAMES = (
 T1_NAMES = ("nse", "bse", "rbi", "reserve bank of india", "sebi", "pib", "company filing")
 
 
-def tier_for(source: str = "", url: str = "") -> int:
-    """1 = official / exchange / raw market data, 2 = established outlet, 3 = everything else."""
-    host = urlparse(url).netloc.lower() if url else ""
-    s = (source or "").lower().strip()
-    if any(host.endswith(d) for d in T1_DOMAINS) or s in T1_NAMES:
+def _on(host: str, domain: str) -> bool:
+    """The host is this domain or one of its subdomains: never fakerbi.org.in or reuters.com.evil.net."""
+    return host == domain or host.endswith("." + domain)
+
+
+def tier_for(source: str = "", url: str = "", trust_name: bool = True) -> int:
+    """1 = official / exchange / raw market data, 2 = established outlet, 3 = everything else.
+    trust_name=False for anything a user submits: a typed source name proves nothing, only the link's domain counts."""
+    host = (urlparse(url).hostname or "").lower() if url else ""
+    s = (source or "").lower().strip() if trust_name else ""
+    if any(_on(host, d) for d in T1_DOMAINS) or s in T1_NAMES:
         return 1
-    if any(d in host for d in T2_DOMAINS) or any(n in s for n in T2_NAMES):
+    if any(_on(host, d) for d in T2_DOMAINS) or (s and any(n in s for n in T2_NAMES)):
         return 2
     return 3
 

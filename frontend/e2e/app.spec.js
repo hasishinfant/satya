@@ -102,3 +102,16 @@ test('How it works walks a new user through the journey and starts it', async ({
   await dialog.getByRole('button', { name: 'Try a news shock' }).click()
   await expect(page.getByRole('dialog', { name: 'News feed' })).toBeVisible()
 })
+
+test('the paper portfolio still loads after more than 30 stocks have been analysed', async ({ page }) => {
+  await page.goto('/?t=TCS')
+  await expect(page.locator('.flow-panel:not(.is-live)')).toBeVisible({ timeout: 20000 })
+  await page.evaluate(() => {  // 35 stored positions: more than the server accepts in one request
+    const one = Object.values(JSON.parse(localStorage.getItem('satya:positions')))[0]
+    const many = Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`S${i}.NS`, { ...one, ticker: `S${i}.NS` }]))
+    localStorage.setItem('satya:positions', JSON.stringify(many))
+  })
+  const answer = page.waitForResponse((r) => r.url().endsWith('/api/portfolio'))
+  await page.reload()
+  expect((await answer).status()).toBe(200)
+})

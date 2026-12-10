@@ -48,8 +48,9 @@ PRICES = {
 
 
 # Every LLM call in one run shares this budget, so a run under rate limits degrades to the rule-based
-# fallbacks instead of hitting the host's hard time limit (60 s on Vercel).
-RUN_BUDGET_SECONDS = float(os.getenv("LLM_BUDGET_SECONDS", "38"))
+# fallbacks instead of hitting the host's hard time limit (60 s on Vercel). It is counted from the start of
+# the request, data download included, so 48 s leaves 12 s for the last step and the response.
+RUN_BUDGET_SECONDS = float(os.getenv("LLM_BUDGET_SECONDS", "48"))
 
 
 class BudgetExceeded(RuntimeError):
@@ -57,8 +58,8 @@ class BudgetExceeded(RuntimeError):
 
 
 class CostMeter:
-    def __init__(self, budget: float = RUN_BUDGET_SECONDS):
-        self.deadline = time.time() + budget
+    def __init__(self, budget: float = RUN_BUDGET_SECONDS, start: float | None = None):
+        self.deadline = (start or time.time()) + budget
         self.calls = 0
         self.tokens_in = 0
         self.tokens_out = 0

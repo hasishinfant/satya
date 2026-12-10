@@ -16,13 +16,13 @@ export function Drawer({ title, open, onClose, children }) {
   return (
     <>
       <div className="scrim" onClick={onClose} aria-hidden="true" />
-      <aside className="drawer glass-strong" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div className="drawer glass-strong" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
         <div className="drawer-head">
           <h2 id="drawer-title" ref={head} tabIndex={-1}>{title}</h2>
           <button type="button" className="text-btn" onClick={onClose}>Close</button>
         </div>
         {children}
-      </aside>
+      </div>
     </>
   )
 }

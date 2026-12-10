@@ -262,3 +262,13 @@ def test_model_out_of_daily_quota_is_skipped(monkeypatch):
     llm.chat_json("s", "u", llm.CostMeter(), model=llm.FALLBACK_ORDER[0])
     assert llm.FALLBACK_ORDER[0] not in seen  # not asked again until its quota resets
     llm._EXHAUSTED.clear()
+
+
+def test_vercel_installs_the_same_pinned_libraries_as_the_backend():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    def reqs(p):
+        return {line.strip() for line in p.read_text().splitlines() if line.strip() and not line.startswith("#")}
+    backend, vercel = reqs(root / "backend" / "requirements.txt"), reqs(root / "requirements.txt")
+    assert vercel == {r for r in backend if not r.startswith("uvicorn")}
+    assert all("==" in r for r in vercel)  # a redeploy never picks up an untested release

@@ -31,8 +31,9 @@ export default function App() {
     store.set('nextId', n + 1)
     saveFeed([...store.get('feed', []), { ...item, id: `F${n}` }].slice(-50))
   }
+  // The server sizes at most 30 positions; send the 30 most recently analysed (stored oldest first).
   const loadPort = (positions = store.get('positions', {})) =>
-    api('/api/portfolio', { method: 'POST', body: JSON.stringify({ positions: Object.values(positions) }) })
+    api('/api/portfolio', { method: 'POST', body: JSON.stringify({ positions: Object.values(positions).slice(-30) }) })
       .then(setPort).catch(() => {})
   useEffect(() => {
     api('/api/universe').then((d) => setUniverse(d.tickers)).catch(() => {})
@@ -56,7 +57,8 @@ export default function App() {
       const relevant = feed.some((x) => ['MARKET', '', full].includes(x.ticker))
       const d = !relevant && !body.memo ? await analyzeShared(full, onStage) : await analyzeStream(body, onStage)
       store.set('memos', { ...memos, [d.ticker]: d.memo })
-      const positions = { ...store.get('positions', {}), [d.ticker]: d.position }
+      const older = Object.entries(store.get('positions', {})).filter(([t]) => t !== d.ticker)
+      const positions = Object.fromEntries([...older, [d.ticker, d.position]].slice(-30))  // newest last
       store.set('positions', positions)
       setRes(d); setTicker(d.ticker); setInput(d.ticker); loadPort(positions)
     } catch (e) { setErr(e.message) } finally { setLoading(false) }
@@ -93,7 +95,7 @@ export default function App() {
     <div className="app">
       <a className="skip" href="#results">Skip to results</a>
       <header className="topbar">
-        <div className="brand"><span className="logo" aria-hidden="true" />Satya</div>
+        <h1 className="brand"><span className="logo" aria-hidden="true" />Satya</h1>
         <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); run() }}>
           <label className="sr-only" htmlFor="ticker">NSE stock symbol</label>
           <input id="ticker" list="universe" autoComplete="off" maxLength={24} value={input} onChange={(e) => setInput(e.target.value)} placeholder="Search NSE stock, e.g. TCS" />
@@ -114,14 +116,14 @@ export default function App() {
           <button type="button" className="text-btn" onClick={() => setDrawer('how')}>How it works</button>
         </div>
       </header>
-      <div className="disclaimer" role="note"><Icon name="info" />Educational research, not investment advice. Probabilities are not promises. No real trades are placed.</div>
+      <aside className="disclaimer" aria-label="Disclaimer"><Icon name="info" />Educational research, not investment advice. Probabilities are not promises. No real trades are placed.</aside>
       {err && <div className="err banner" role="alert">{err}</div>}
 
       <main className="layout">
         <div className="content" id="results" tabIndex={-1} aria-busy={loading} aria-live="polite">
           {!res && !loading && (
             <section className="glass panel hero">
-              <h1>Signal in the noise.</h1>
+              <h2 className="hero-title">Signal in the noise.</h2>
               <p>Pick a stock. Five AI agents research it, argue about it, cite every claim and ignore rumours. Then they explain the result in plain words.</p>
               <button type="button" onClick={() => run()}>Analyse {input}</button>
               {picks}
