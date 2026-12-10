@@ -5,4 +5,5 @@ export default defineConfig({
   plugins: [react()],
   server: { proxy: { '/api': 'http://localhost:8000' } },
   build: { outDir: '../backend/static', emptyOutDir: true },
+  test: { include: ['src/**/*.test.js'] },  // e2e/ is Playwright's
 })
