@@ -12,7 +12,7 @@ def fake_research(ticker: str) -> dict:
     idx = pd.date_range("2026-06-01", periods=120)
     rets = pd.Series(np.random.default_rng(1).normal(0.001, 0.012, 120), index=idx)
     stats = {"last": 1500.0, "last_date": "2026-12-09", "r1m": 0.03, "r3m": 0.06, "r6m": 0.1, "vol": 0.22,
-             "mdd": -0.09, "hi": 1600.0, "lo": 1300.0, "beta": 1.1, "idx_r3m": 0.04, "series": [1400, 1450, 1500]}
+             "mdd": -0.09, "hi": 1600.0, "lo": 1300.0, "beta": 1.1, "idx_r3m": 0.04, "tracking_error": 0.2, "series": [1400, 1450, 1500]}
     ev = [
         {"id": "E1", "kind": "price", "source": "Yahoo Finance (price data)", "url": "https://finance.yahoo.com",
          "tier": 1, "published": "2026-12-09T00:00:00+00:00", "origin": "researcher",

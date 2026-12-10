@@ -190,6 +190,24 @@ function Verdict({ res, onOpen, calib }) {
       </div>
       <Gauge p={f.probability} />
       <p className="statement">{f.statement}</p>
+      {f.range && (
+        <p className="range small"><b>Likely range {pct(f.range.low)}–{pct(f.range.high)}</b>
+          <span className="muted"> · from {f.range.based_on.toLocaleString('en-IN')} similar past forecasts</span>
+          <span className="sr-only">. {f.range.how}</span></p>
+      )}
+      {f.scenarios && (
+        <div className="scenarios" role="group" aria-label={`Scenarios over ${f.scenarios.horizon} versus ${f.scenarios.vs}`}>
+          {f.scenarios.cases.map((c) => (
+            <div key={c.name} className={'scenario ' + (c.excess_return > 0.001 ? 'up' : c.excess_return < -0.001 ? 'down' : '')}>
+              <span>{c.name}</span>
+              <b>{signed(c.excess_return)}</b>
+              <small>{c.on_1_lakh >= 0 ? '+' : '−'}{inr(Math.abs(c.on_1_lakh))} on ₹1 lakh</small>
+              <small className="muted">{c.odds}</small>
+            </div>
+          ))}
+          <p className="muted small scen-note">vs NIFTY 50 over 4 weeks. {f.scenarios.assumption}</p>
+        </div>
+      )}
 
       {worst && (
         <AlertButton id={worst.id} onOpen={onOpen}>
@@ -638,6 +656,7 @@ export default function App() {
             </section>
           )}
           {loading && <Progress ticker={input} stages={stages} />}
+          {loading && stages.research?.evidence && <EvidenceFlow live={stages} />}
 
           {res && !loading && (
             <>

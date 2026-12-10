@@ -275,3 +275,31 @@ footer { text-align: center; padding: 10px; color: #3a312a !important; font-weig
 .sw.c-port { background: var(--sand); } .sw.c-nifty { background: var(--muted); } .sw.c-univ { background: var(--ok); } .sw.c-dd { background: var(--bad); opacity: .6; }
 .calib-strategy { border-top: 1px solid var(--edge-soft); margin-top: 10px; padding-top: 8px; }
 .risk-kpis { margin-top: 8px; }
+
+/* ---- moving evidence: live build-up and settled drift ---- */
+:root { --pending: rgba(233, 211, 173, .35); }
+.particle { pointer-events: none; opacity: 0; filter: drop-shadow(0 0 4px currentColor); }
+.particle.dim { visibility: hidden; }
+.ribbon { transition: opacity .2s, d .6s var(--ease-out); animation: ribbon-in .7s var(--ease-out) both; }
+@keyframes ribbon-in { from { opacity: 0; } }
+.node-bar { transition: y .6s var(--ease-out), height .6s var(--ease-out); }
+.node-bar.pending { animation: pending-glow 1.4s ease-in-out infinite; }
+@keyframes pending-glow { 50% { opacity: .35; } }
+.live-pill { display: inline-block; vertical-align: middle; margin-left: 10px; padding: 2px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #1f2a22; background: var(--ok); }
+.live-pill::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #1f2a22;
+  margin-right: 6px; vertical-align: middle; animation: pending-glow 1s infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .particles { display: none; }
+  .ribbon, .node-bar, .node-bar.pending, .live-pill::before { animation: none; transition: opacity .2s; }
+}
+
+/* ---- forecast range and scenarios ---- */
+.range { margin: -4px 0 8px; }
+.scenarios { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; }
+.scenario { background: var(--inset); border: 1px solid var(--edge-soft); border-radius: var(--r-card); padding: 8px 10px; display: grid; gap: 2px; min-width: 0; }
+.scenario span { font-size: 11.5px; color: var(--text-2); font-weight: 600; }
+.scenario b { font-family: var(--font-num); font-size: 24px; font-weight: 400; line-height: 1.1; }
+.scenario small { font-size: 11px; }
+.scenario.up b { color: var(--ok); } .scenario.down b { color: var(--bad); }
+.scen-note { grid-column: 1 / -1; margin: 2px 0 0; }

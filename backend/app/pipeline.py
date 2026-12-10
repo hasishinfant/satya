@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 
 import pandas as pd
 
-from . import agents, citations, data, gatekeeper, llm, state
+from . import agents, citations, data, gatekeeper, llm, scenarios, state
 
 
 class AnalysisError(Exception):
@@ -128,7 +128,8 @@ def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc, s
     debate_out = cached["debate"] if reused else agents.debate(meta, accepted, run.meter, run.online)
     verified, dropped = agents.verify_all(debate_out, by_id, run.meter, run.online)
     step("debate", status="done", reused=reused,
-         arguments={r: len(v) for r, v in verified.items()}, dropped=len(dropped))
+         arguments={r: len(v) for r, v in verified.items()}, dropped=len(dropped),
+         cited={r: sorted({c["evidence_id"] for c in v}) for r, v in verified.items()})
     if reused:
         return debate_out, verified, dropped, cached["judge"], True, None
     step("judge", status="running")
@@ -143,9 +144,11 @@ def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc, s
     return debate_out, verified, dropped, judgement, False, consistency
 
 
-def _forecast(ticker: str, judgement: dict, prior: float, comps: list) -> dict:
+def _forecast(ticker: str, judgement: dict, prior: float, comps: list, stats: dict | None = None) -> dict:
     p, llm_p, direction = agents.finalize_probability(judgement.get("llm_probability"), prior)
     return {"direction": direction, "probability": p, "horizon": "4 weeks", "benchmark": "NIFTY 50",
+            "range": scenarios.probability_range(p),
+            "scenarios": scenarios.scenarios(p, (stats or {}).get("tracking_error")),
             "statement": f"{p:.0%} probability that {ticker} beats the NIFTY 50 over the next 4 weeks",
             "llm_probability": llm_p, "statistical_prior": prior, "prior_components": comps,
             "blend": "final = 50% judge + 50% statistical prior, clamped to 20-80%"}
@@ -192,7 +195,9 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     evidence = [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker, feed or [])
 
     step("research", status="done", items=len(evidence), name=meta["name"],
-         sources=len({e["source"] for e in evidence}))
+         sources=len({e["source"] for e in evidence}),
+         evidence=[{"id": e["id"], "kind": e.get("kind"), "origin": e.get("origin"), "source": e["source"]}
+                   for e in evidence])
     step("screen", status="running")
     accepted, rejected = _screen(run, meta, evidence)
     step("screen", status="done", accepted=len(accepted),
@@ -208,7 +213,7 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     drivers, d_drop = citations.verify(judgement.get("key_drivers", []), by_id)
     drivers, d_unsup = agents.support_check(drivers, by_id, run.meter, run.online)
     dropped += [{**b, "agent": "judge"} for b in d_drop + d_unsup]
-    forecast = _forecast(run.ticker, judgement, prior, comps)
+    forecast = _forecast(run.ticker, judgement, prior, comps, stats)
     step("judge", status="done", probability=forecast["probability"], llm_probability=forecast["llm_probability"],
          prior=prior, reused=reused)
     step("explain", status="running")

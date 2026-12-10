@@ -89,6 +89,7 @@ def _price_stats(hist, idx_hist):
         joined = rets.to_frame("s").join(irets.to_frame("i"), how="inner").dropna()
         if len(joined) > 30 and joined["i"].var() > 0:
             beta = float(joined["s"].cov(joined["i"]) / joined["i"].var())
+            stats["tracking_error"] = float((joined["s"] - joined["i"]).std() * np.sqrt(252))
         if len(ic) > 63:
             i3m = float(ic.iloc[-1] / ic.iloc[-63] - 1)
     stats["beta"] = beta

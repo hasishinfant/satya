@@ -182,3 +182,12 @@ def test_streamed_analysis_reports_each_step_then_the_result(client):
 
 def test_streamed_analysis_validates_before_streaming(client):
     assert client.post("/api/analyze/stream", json={"ticker": "../../etc"}).status_code == 400
+
+
+def test_stream_carries_enough_to_draw_the_live_flow(client):
+    events = [json.loads(x) for x in client.post("/api/analyze/stream", json={"ticker": "TEST"}).text.splitlines() if x]
+    by = {e["stage"]: e for e in events if e["type"] == "stage" and e["status"] == "done"}
+    ids = {e["id"] for e in by["research"]["evidence"]}
+    assert ids == {e["id"] for e in events[-1]["data"]["evidence"]} | {r["id"] for r in events[-1]["data"]["rejected"]}
+    assert set(by["debate"]["cited"]) == {"bull", "bear", "skeptic"}
+    assert all(set(v) <= ids for v in by["debate"]["cited"].values())

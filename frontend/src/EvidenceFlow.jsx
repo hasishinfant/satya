@@ -8,16 +8,19 @@ const NODES = {
   'src:filing': [0, 'Filings & results', 'info'],
   'src:news': [0, 'News', 'info'],
   'src:user': [0, 'Your feed', 'sand'],
+  'gate:PENDING': [1, 'Screening…', 'pending'],
   'gate:ACCEPTED': [1, 'Accepted', 'ok'],
   'gate:HYPE': [1, 'Hype', 'warn'],
   'gate:UNVERIFIED': [1, 'Unverified', 'warn'],
   'gate:COORDINATED': [1, 'Coordinated', 'bad'],
   'gate:QUARANTINED': [1, 'Quarantined', 'bad'],
+  'why:PENDING': [2, 'Debating…', 'pending'],
   'why:bull': [2, 'Bull', 'ok'],
   'why:bear': [2, 'Bear', 'bad'],
   'why:skeptic': [2, 'Skeptic', 'warn'],
   'why:model': [2, 'Statistical model', 'info'],
   'why:none': [2, 'Not cited', 'info'],
+  'out:PENDING': [3, 'Judging…', 'pending'],
   'out:up': [3, 'Raises forecast', 'ok'],
   'out:down': [3, 'Lowers forecast', 'bad'],
   'out:temper': [3, 'Tempers confidence', 'warn'],
@@ -65,6 +68,36 @@ export function buildFlow(res) {
   return { links: [...links.values()], items }
 }
 
+// The same picture while the run is still going, built from the streamed stage events. Columns the
+// backend has not reached yet end in a "…" node; each stage replaces it with the real split.
+export function buildLiveFlow(st) {
+  const links = new Map()
+  const items = {}
+  const add = (a, b, id) => {
+    const key = `${a}>${b}`
+    const l = links.get(key) || { source: a, target: b, ids: new Set(), value: 0 }
+    l.ids.add(id); l.value += 1
+    links.set(key, l)
+  }
+  const screened = st.screen?.status === 'done'
+  const blocked = new Map((st.screen?.blocked || []).map((b) => [b.id, b.status]))
+  const cited = st.debate?.status === 'done' ? st.debate.cited || {} : null
+  const judged = st.judge?.status === 'done'
+  for (const e of st.research?.evidence || []) {
+    items[e.id] = { id: e.id, text: e.source, source: e.source, gate: '', usedBy: [] }
+    const src = sourceOf(e)
+    if (!screened) { add(src, 'gate:PENDING', e.id); continue }
+    const status = blocked.get(e.id)
+    if (status) { add(src, NODES[`gate:${status}`] ? `gate:${status}` : 'gate:UNVERIFIED', e.id); continue }
+    add(src, 'gate:ACCEPTED', e.id)
+    if (!cited) { add('gate:ACCEPTED', 'why:PENDING', e.id); continue }
+    const roles = ['bull', 'bear', 'skeptic'].filter((r) => (cited[r] || []).includes(e.id))
+    const paths = roles.length ? roles.map((r) => [`why:${r}`, OUTCOME[r]]) : [['why:none', 'out:context']]
+    for (const [why, out] of paths) { add('gate:ACCEPTED', why, e.id); add(why, judged ? out : 'out:PENDING', e.id) }
+  }
+  return { links: [...links.values()], items }
+}
+
 const W = 1000, H = 440, TOP = 34, NODE_W = 12, GAP = 16
 const X = [24, 300, 560, 800]
 
@@ -103,20 +136,48 @@ function verdictNode(nodes, direction) {
   return impact.find((n) => n.id === want) || impact.sort((a, b) => b.value - a.value)[0]
 }
 
-export default function EvidenceFlow({ res, onOpen, focus, setFocus }) {
-  const flow = useMemo(() => buildFlow(res), [res])
+const ribbonPath = (l) => {
+  const x0 = l.s.x + NODE_W, x1 = l.t.x, xm = (x0 + x1) / 2
+  return `M${x0},${l.y0} C${xm},${l.y0} ${xm},${l.y1} ${x1},${l.y1}`
+}
+
+// Evidence in motion: up to three dots per ribbon, one per item, each fading into the node it reaches.
+// Fast while the run is live, a slow drift once it has settled. Hidden when the user prefers less motion.
+function Particles({ links, live, focus }) {
+  const dur = live ? 1.8 : 5
+  return links.flatMap((l) => {
+    const ids = [...l.ids].slice(0, 3)
+    const d = ribbonPath(l)
+    const dim = focus && ![...l.ids].some((i) => focus.has(i))
+    return ids.map((id, j) => (
+      <circle key={`${l.source}>${l.target}:${id}`} r={live ? 3 : 2.4} className={'particle' + (dim ? ' dim' : '')}
+        style={{ fill: tone(l.t.tone) }}>
+        <animateMotion dur={`${dur}s`} begin={`${(j / ids.length) * dur + l.s.col * 0.25}s`} repeatCount="indefinite" path={d} />
+        <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.8;1" dur={`${dur}s`}
+          begin={`${(j / ids.length) * dur + l.s.col * 0.25}s`} repeatCount="indefinite" />
+      </circle>
+    ))
+  })
+}
+
+export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = null, setFocus = () => {} }) {
+  const flow = useMemo(() => (live ? buildLiveFlow(live) : buildFlow(res)), [res, live])
   const { nodes, links } = useMemo(() => layout(flow.links), [flow])
   // Once per result: a pulse runs from the verdict back through the evidence that produced it.
   const [trace, setTrace] = useState(null)
+  const direction = res?.forecast.direction
   useEffect(() => {
-    const start = verdictNode(nodes, res.forecast.direction)
+    if (!direction) return undefined
+    const start = verdictNode(nodes, direction)
     if (!start) return undefined
     setTrace(start.ids)
     const t = setTimeout(() => setTrace(null), 2600)
     return () => clearTimeout(t)
-  }, [nodes, res.forecast.direction])
+  }, [nodes, direction])
   const traced = (ids) => trace && [...ids].some((i) => trace.has(i))
-  const blocked = res.rejected.length
+  const total = Object.keys(flow.items).length
+  const blocked = live ? (live.screen?.blocked || []).length : res.rejected.length
+  const used = live ? (live.screen?.status === 'done' ? total - blocked : null) : res.evidence.length
 
   const describe = (n) => {
     const ids = [...n.ids]
@@ -125,16 +186,17 @@ export default function EvidenceFlow({ res, onOpen, focus, setFocus }) {
   const lit = (ids) => focus && [...ids].some((i) => focus.has(i))
 
   return (
-    <section className="glass panel flow-panel" aria-labelledby="flow-title">
+    <section className={'glass panel flow-panel' + (live ? ' is-live' : '')} aria-labelledby="flow-title">
       <div className="flow-head">
         <div>
-          <h2 id="flow-title" className="panel-title">Evidence Flow</h2>
-          <p className="muted">How each source reached the forecast. Blocked items stop at the Gatekeeper.</p>
+          <h2 id="flow-title" className="panel-title">Evidence Flow{live && <span className="live-pill">live</span>}</h2>
+          <p className="muted">{live ? `${total} items moving through the desk. Each column fills in as that step finishes.`
+            : 'How each source reached the forecast. Blocked items stop at the Gatekeeper.'}</p>
         </div>
         <div className="tiles">
-          <div className="tile"><span className="tile-icon" aria-hidden="true">▤</span><div><b>Evidence used</b><small>accepted items</small></div><span className="num">{res.evidence.length}</span></div>
+          <div className="tile"><span className="tile-icon" aria-hidden="true">▤</span><div><b>Evidence used</b><small>accepted items</small></div><span className="num">{used ?? '…'}</span></div>
           <div className="tile"><span className="tile-icon bad" aria-hidden="true">✕</span><div><b>Blocked</b><small>kept out</small></div><span className={'num' + (blocked ? ' bad' : '')}>{blocked}</span></div>
-          <div className="tile"><span className="tile-icon" aria-hidden="true">↻</span><div><b>Run</b><small>this stock</small></div><span className="num">#{res.run_number}</span></div>
+          <div className="tile"><span className="tile-icon" aria-hidden="true">↻</span><div><b>Run</b><small>this stock</small></div><span className="num">{res ? `#${res.run_number}` : '…'}</span></div>
         </div>
       </div>
 
@@ -142,7 +204,7 @@ export default function EvidenceFlow({ res, onOpen, focus, setFocus }) {
         <svg viewBox={`0 0 ${W} ${H + 24}`} className="flow" role="group" aria-label="Evidence flow diagram. A table version follows.">
           <defs>
             {links.map((l, i) => (
-              <linearGradient key={i} id={`fl${i}`} gradientUnits="userSpaceOnUse" x1={l.s.x} x2={l.t.x}>
+              <linearGradient key={`${l.source}>${l.target}`} id={`fl${i}`} gradientUnits="userSpaceOnUse" x1={l.s.x} x2={l.t.x}>
                 <stop offset="0" style={{ stopColor: tone(l.s.tone) }} />
                 <stop offset="1" style={{ stopColor: tone(l.t.tone) }} />
               </linearGradient>
@@ -153,17 +215,18 @@ export default function EvidenceFlow({ res, onOpen, focus, setFocus }) {
 
           <g aria-hidden="true">
             {links.map((l, i) => {
-              const x0 = l.s.x + NODE_W, x1 = l.t.x, xm = (x0 + x1) / 2
               const on = lit(l.ids)
+              const d = ribbonPath(l)
               return (
-                <path key={i} d={`M${x0},${l.y0} C${xm},${l.y0} ${xm},${l.y1} ${x1},${l.y1}`}
+                <path key={`${l.source}>${l.target}`} d={d}
                   stroke={`url(#fl${i})`} strokeWidth={l.w} fill="none"
                   className={'ribbon' + (focus ? (on ? ' on' : ' dim') : '') + (!focus && traced(l.ids) ? ' trace' : '')}
-                  style={{ animationDelay: `${(2 - l.s.col) * 0.4}s` }}
+                  style={{ animationDelay: `${(2 - l.s.col) * 0.4}s`, d: `path("${d}")` }}
                   onMouseEnter={() => setFocus(l.ids)} onMouseLeave={() => setFocus(null)} />
               )
             })}
           </g>
+          <g aria-hidden="true" className="particles"><Particles links={links} live={!!live} focus={focus} /></g>
 
           {nodes.map((n) => {
             const on = lit(n.ids)
@@ -179,7 +242,8 @@ export default function EvidenceFlow({ res, onOpen, focus, setFocus }) {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen([...n.ids][0]) } }}>
                 <title>{[...n.ids].slice(0, 6).map((i) => `${i} · ${(flow.items[i]?.text || '').slice(0, 70)}`).join('\n')}</title>
                 {on && <rect x={n.x - 4} y={n.y - 4} width={NODE_W + 8} height={n.h + 8} rx={6} fill={tone(n.tone)} filter="url(#glow)" opacity=".8" />}
-                <rect x={n.x} y={n.y} width={NODE_W} height={n.h} rx={4} fill={tone(n.tone)} className="node-bar" />
+                <rect x={n.x} y={n.y} width={NODE_W} height={n.h} rx={4} fill={tone(n.tone)}
+                  className={'node-bar' + (n.tone === 'pending' ? ' pending' : '')} style={{ y: n.y, height: n.h }} />
                 {isBlocked && (
                   <g className="block-cap">
                     <circle cx={n.x + NODE_W + 12} cy={n.y + n.h / 2} r={9} />
