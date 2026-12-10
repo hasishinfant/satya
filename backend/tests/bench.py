@@ -3,6 +3,7 @@
 Run from the repo root:  python backend/tests/bench.py
 Model calls and the market download are not included; they depend on Groq and Yahoo, not on this code.
 """
+
 import os
 import statistics
 import subprocess
@@ -36,11 +37,25 @@ def ms(fn, n=30):
 
 
 def feed(n):
-    kinds = [s for s in main.SAMPLES] + [{"title": f"Bank credit grew {i}% in the quarter", "body": "Steady demand.",
-                                          "source": "Reuters", "url": "https://www.reuters.com/x", "ticker": "MARKET"}
-                                         for i in range(n)]
-    return [{"id": f"F{i + 1}", **{k: s.get(k, "") for k in ("title", "body", "source", "url")},
-             "ticker": "MARKET", "added_at": "2026-12-09T00:00:00+00:00"} for i, s in enumerate(kinds[:n])]
+    kinds = [s for s in main.SAMPLES] + [
+        {
+            "title": f"Bank credit grew {i}% in the quarter",
+            "body": "Steady demand.",
+            "source": "Reuters",
+            "url": "https://www.reuters.com/x",
+            "ticker": "MARKET",
+        }
+        for i in range(n)
+    ]
+    return [
+        {
+            "id": f"F{i + 1}",
+            **{k: s.get(k, "") for k in ("title", "body", "source", "url")},
+            "ticker": "MARKET",
+            "added_at": "2026-12-09T00:00:00+00:00",
+        }
+        for i, s in enumerate(kinds[:n])
+    ]
 
 
 def main_():
@@ -53,21 +68,47 @@ def main_():
     run_empty = ms(lambda: pipeline.run_analysis("RELIANCE"))
     run_full = ms(lambda: pipeline.run_analysis("RELIANCE", feed=feed(main.MAX_FEED_ITEMS)))
 
-    ev = [{"id": f"E{i}", "kind": "news", "source": "Reuters", "url": "https://www.reuters.com/a", "tier": 2,
-           "published": "", "origin": "researcher", "text": f"Bank credit grew {i}% as deposits rose in the quarter."}
-          for i in range(50)]
+    ev = [
+        {
+            "id": f"E{i}",
+            "kind": "news",
+            "source": "Reuters",
+            "url": "https://www.reuters.com/a",
+            "tier": 2,
+            "published": "",
+            "origin": "researcher",
+            "text": f"Bank credit grew {i}% as deposits rose in the quarter.",
+        }
+        for i in range(50)
+    ]
     screen = ms(lambda: gatekeeper.screen(ev, ["test bank"], online=False))
 
     by_id = {e["id"]: e for e in ev}
-    claims = [{"claim": f"Credit grew {i}%", "evidence_id": f"E{i}",
-               "quote": f"Bank credit grew {i}% as deposits rose in the quarter"} for i in range(50)]
+    claims = [
+        {
+            "claim": f"Credit grew {i}%",
+            "evidence_id": f"E{i}",
+            "quote": f"Bank credit grew {i}% as deposits rose in the quarter",
+        }
+        for i in range(50)
+    ]
     verify = ms(lambda: citations.verify(claims, by_id))
 
     rng = np.random.default_rng(3)
     days = pd.bdate_range("2026-06-01", periods=120)
-    pos = {f"S{i}.NS": {"prob": 0.6, "direction": "outperform", "sector": f"Sector {i % 4}", "vol": 0.25,
-                        "beta": 1.0, "price": 1000.0, "edge": True,
-                        "returns": pd.Series(rng.normal(0, 0.015, 120), index=days)} for i in range(10)}
+    pos = {
+        f"S{i}.NS": {
+            "prob": 0.6,
+            "direction": "outperform",
+            "sector": f"Sector {i % 4}",
+            "vol": 0.25,
+            "beta": 1.0,
+            "price": 1000.0,
+            "edge": True,
+            "returns": pd.Series(rng.normal(0, 0.015, 120), index=days),
+        }
+        for i in range(10)
+    }
     bench = pd.Series(rng.normal(0, 0.01, 120), index=days)
     book = ms(lambda: risk.build(pos, bench))
 

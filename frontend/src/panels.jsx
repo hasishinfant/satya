@@ -74,21 +74,9 @@ export function FeedPanel({ ticker, feed, onAdd, onClear, onRerun, canRerun }) {
     <div className="feed">
       <p className="muted small">Add any news or upload a document, then re-run. Items stay in this browser only.</p>
       <form onSubmit={submit} className="stack">
-        <label className="sr-only" htmlFor="feed-title">Headline</label>
-        <input id="feed-title" required maxLength={300} placeholder="Headline" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-        <label className="sr-only" htmlFor="feed-body">Article text</label>
-        <textarea id="feed-body" rows={3} maxLength={8000} placeholder="Body / article text (optional)" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
-        <div className="row gap">
-          <label className="sr-only" htmlFor="feed-source">Source</label>
-          <input id="feed-source" maxLength={120} placeholder="Source (e.g. RBI, Reuters, Twitter)" value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} />
-          <label className="sr-only" htmlFor="feed-url">Source URL</label>
-          <input id="feed-url" type="url" maxLength={500} placeholder="https://… (optional)" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />
-        </div>
+        <FeedFields f={f} set={(k, v) => setF({ ...f, [k]: v })} />
         <div className="row gap between">
-          <div className="tabs" role="group" aria-label="Applies to">
-            <button type="button" aria-pressed={f.scope === 'stock'} className={f.scope === 'stock' ? 'on' : ''} onClick={() => setF({ ...f, scope: 'stock' })}>{ticker || 'This stock'}</button>
-            <button type="button" aria-pressed={f.scope === 'market'} className={f.scope === 'market' ? 'on' : ''} onClick={() => setF({ ...f, scope: 'market' })}>Whole market</button>
-          </div>
+          <ScopeTabs scope={f.scope} ticker={ticker} onScope={(v) => setF({ ...f, scope: v })} />
           <div className="row gap">
             <button type="button" className="ghost" onClick={() => fileRef.current.click()} disabled={busy}>
               <Icon name="upload" />Upload document
@@ -99,27 +87,65 @@ export function FeedPanel({ ticker, feed, onAdd, onClear, onRerun, canRerun }) {
         </div>
       </form>
       {err && <div className="err" role="alert">{err}</div>}
-      <div className="samples" role="group" aria-labelledby="shock-label">
-        <span id="shock-label" className="muted small">Quick tests:</span>
-        {samples.map((s) => (
-          <button type="button" key={s.label} className="chip" disabled={busy}
-            onClick={() => add({ ...s, ticker: s.ticker || ticker })}>{s.label}</button>
-        ))}
-      </div>
+      <Samples samples={samples} busy={busy} onPick={(s) => add({ ...s, ticker: s.ticker || ticker })} />
       {feed.length > 0 && (
-        <>
-          <ul className="feed-list" aria-label="Items in the feed">
-            {feed.slice().reverse().map((x) => (
-              <li key={x.id}><b>{x.id}</b> {x.title} <span className="muted">· {x.source || 'no source'} · {x.ticker}</span></li>
-            ))}
-          </ul>
-          <div className="row between">
-            <button type="button" className="link" onClick={() => { setErr(''); onClear() }}>Clear feed</button>
-            {canRerun && <button type="button" onClick={onRerun}>Re-run {ticker.replace('.NS', '')} with this news</button>}
-          </div>
-        </>
+        <FeedList feed={feed} ticker={ticker} canRerun={canRerun} onRerun={onRerun}
+          onClear={() => { setErr(''); onClear() }} />
       )}
     </div>
+  )
+}
+
+function FeedFields({ f, set }) {
+  return (
+    <>
+      <label className="sr-only" htmlFor="feed-title">Headline</label>
+      <input id="feed-title" required maxLength={300} placeholder="Headline" value={f.title} onChange={(e) => set('title', e.target.value)} />
+      <label className="sr-only" htmlFor="feed-body">Article text</label>
+      <textarea id="feed-body" rows={3} maxLength={8000} placeholder="Body / article text (optional)" value={f.body} onChange={(e) => set('body', e.target.value)} />
+      <div className="row gap">
+        <label className="sr-only" htmlFor="feed-source">Source</label>
+        <input id="feed-source" maxLength={120} placeholder="Source (e.g. RBI, Reuters, Twitter)" value={f.source} onChange={(e) => set('source', e.target.value)} />
+        <label className="sr-only" htmlFor="feed-url">Source URL</label>
+        <input id="feed-url" type="url" maxLength={500} placeholder="https://… (optional)" value={f.url} onChange={(e) => set('url', e.target.value)} />
+      </div>
+    </>
+  )
+}
+
+function ScopeTabs({ scope, ticker, onScope }) {
+  return (
+    <div className="tabs" role="group" aria-label="Applies to">
+      <button type="button" aria-pressed={scope === 'stock'} className={scope === 'stock' ? 'on' : ''} onClick={() => onScope('stock')}>{ticker || 'This stock'}</button>
+      <button type="button" aria-pressed={scope === 'market'} className={scope === 'market' ? 'on' : ''} onClick={() => onScope('market')}>Whole market</button>
+    </div>
+  )
+}
+
+function Samples({ samples, busy, onPick }) {
+  return (
+    <div className="samples" role="group" aria-labelledby="shock-label">
+      <span id="shock-label" className="muted small">Quick tests:</span>
+      {samples.map((s) => (
+        <button type="button" key={s.label} className="chip" disabled={busy} onClick={() => onPick(s)}>{s.label}</button>
+      ))}
+    </div>
+  )
+}
+
+function FeedList({ feed, ticker, canRerun, onRerun, onClear }) {
+  return (
+    <>
+      <ul className="feed-list" aria-label="Items in the feed">
+        {feed.slice().reverse().map((x) => (
+          <li key={x.id}><b>{x.id}</b> {x.title} <span className="muted">· {x.source || 'no source'} · {x.ticker}</span></li>
+        ))}
+      </ul>
+      <div className="row between">
+        <button type="button" className="link" onClick={onClear}>Clear feed</button>
+        {canRerun && <button type="button" onClick={onRerun}>Re-run {ticker.replace('.NS', '')} with this news</button>}
+      </div>
+    </>
   )
 }
 

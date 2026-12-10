@@ -2,6 +2,7 @@
 
 research -> screen -> debate -> verify -> judge (+ consistency check) -> explain -> record
 """
+
 from __future__ import annotations
 
 import base64
@@ -11,6 +12,7 @@ import json
 import os
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -25,6 +27,7 @@ class AnalysisError(Exception):
 @dataclass
 class Run:
     """Everything one analysis produces as it moves through the pipeline."""
+
     ticker: str
     online: bool
     meter: llm.CostMeter = field(default_factory=llm.CostMeter)
@@ -61,17 +64,25 @@ def verify_memo(token: str | None, ticker: str) -> dict | None:
 
 def _feed_evidence(ticker: str, feed: list[dict]) -> list[dict]:
     """Judge/user feed items for this ticker or the whole market, as evidence chunks."""
-    return [{
-        "id": f["id"], "kind": "feed", "source": f["source"] or "User submission", "url": f["url"],
-        "tier": data.tier_for(f["source"], f["url"], trust_name=False), "published": f["added_at"],
-        "text": (f["title"].rstrip(".") + ". " + f["body"]).strip(), "origin": "user",
-    } for f in feed if f["ticker"] in ("MARKET", "", ticker)]
+    return [
+        {
+            "id": f["id"],
+            "kind": "feed",
+            "source": f["source"] or "User submission",
+            "url": f["url"],
+            "tier": data.tier_for(f["source"], f["url"], trust_name=False),
+            "published": f["added_at"],
+            "text": (f["title"].rstrip(".") + ". " + f["body"]).strip(),
+            "origin": "user",
+        }
+        for f in feed
+        if f["ticker"] in ("MARKET", "", ticker)
+    ]
 
 
 def _screen(run: Run, meta: dict, evidence: list[dict]) -> tuple[list[dict], list[dict]]:
     aliases = gatekeeper.company_aliases(meta["name"], run.ticker)
-    scores = (gatekeeper.guard_scores(evidence, lambda t: llm.prompt_guard_score(t, run.meter))
-              if run.online else {})
+    scores = gatekeeper.guard_scores(evidence, lambda t: llm.prompt_guard_score(t, run.meter)) if run.online else {}
     out = gatekeeper.screen(evidence, aliases, online=True, scores=scores)
     return out["accepted"], out["rejected"]
 
@@ -113,12 +124,23 @@ def consistency_check(judgement: dict, previous: dict | None, prior: float, prev
         return None
     judgement["llm_probability"] = previous["llm_probability"]
     judgement["consistency_rejected"] = True
-    return (f"Judge moved {d_llm * 100:+.1f} pp, opposite to the rule-based effect of the new evidence "
-            f"({d_prior * 100:+.1f} pp), so the judge's update was rejected and its previous view kept.")
+    return (
+        f"Judge moved {d_llm * 100:+.1f} pp, opposite to the rule-based effect of the new evidence "
+        f"({d_prior * 100:+.1f} pp), so the judge's update was rejected and its previous view kept."
+    )
 
 
-def _debate_and_judge(run: Run, meta: dict, accepted: list[dict], by_id: dict, prior: float, comps: list[dict],
-                      prev: dict | None, new_acc: list[dict], step: Progress) -> tuple:
+def _debate_and_judge(
+    run: Run,
+    meta: dict,
+    accepted: list[dict],
+    by_id: dict,
+    prior: float,
+    comps: list[dict],
+    prev: dict | None,
+    new_acc: list[dict],
+    step: Progress,
+) -> tuple:
     """Run (or reuse) the debate and the judge. Returns (debate, verified, dropped, judgement, reused, consistency)."""
     fp = _fingerprint(accepted)
     cached = state.DEBATE_CACHE.get(run.ticker)
@@ -126,23 +148,42 @@ def _debate_and_judge(run: Run, meta: dict, accepted: list[dict], by_id: dict, p
     step("debate", status="running", reused=reused)
     debate_out = cached["debate"] if reused and cached else agents.debate(meta, accepted, run.meter, run.online)
     verified, dropped = agents.verify_all(debate_out, by_id, run.meter, run.online)
-    step("debate", status="done", reused=reused,
-         arguments={r: len(v) for r, v in verified.items()}, dropped=len(dropped),
-         cited={r: sorted({c["evidence_id"] for c in v}) for r, v in verified.items()})
+    step(
+        "debate",
+        status="done",
+        reused=reused,
+        arguments={r: len(v) for r, v in verified.items()},
+        dropped=len(dropped),
+        cited={r: sorted({c["evidence_id"] for c in v}) for r, v in verified.items()},
+    )
     if reused and cached:
         return debate_out, verified, dropped + cached.get("judge_dropped", []), cached["judge"], True, None
     step("judge", status="running")
 
     previous = prev.get("judge") if prev and new_acc and run.online else None
     busy = any(d.get("error") for d in debate_out.values())  # rate limited this run: keep the judge lean
-    judgement = agents.judge(meta, accepted, verified, prior, comps, run.meter, run.online,
-                             previous=previous, new_evidence=new_acc, deep=not busy)
+    judgement = agents.judge(
+        meta,
+        accepted,
+        verified,
+        prior,
+        comps,
+        run.meter,
+        run.online,
+        previous=previous,
+        new_evidence=new_acc,
+        deep=not busy,
+    )
     judge_dropped = _verify_judge(run, judgement, by_id, prior, agents.prior_evidence_ids(accepted, comps))
     consistency = consistency_check(judgement, previous, prior, prev.get("prior") if prev else None)
     healthy = not busy and not judgement.get("fallback")
     if run.online and healthy:
-        state.DEBATE_CACHE[run.ticker] = {"fp": fp, "debate": debate_out, "judge": judgement,
-                                          "judge_dropped": judge_dropped}
+        state.DEBATE_CACHE[run.ticker] = {
+            "fp": fp,
+            "debate": debate_out,
+            "judge": judgement,
+            "judge_dropped": judge_dropped,
+        }
     return debate_out, verified, dropped + judge_dropped, judgement, False, consistency
 
 
@@ -155,9 +196,14 @@ def _verify_judge(run: Run, judgement: dict, by_id: dict, prior: float, counted:
     counts (`counted`) are set aside as double counting, not as hallucinations. Returns what was dropped."""
     drivers, d_bad = citations.verify(judgement.get("key_drivers", []), by_id)
     raw = judgement.get("reasoning_steps")
-    sized = [s for s in raw if isinstance(s, dict) and agents.step_effect(s) is not None] if isinstance(raw, list) else []
-    judgement["double_counted"] = [{"claim": str(s.get("claim", ""))[:200], "evidence_id": s.get("evidence_id")}
-                                   for s in sized if s.get("evidence_id") in counted]
+    sized = (
+        [s for s in raw if isinstance(s, dict) and agents.step_effect(s) is not None] if isinstance(raw, list) else []
+    )
+    judgement["double_counted"] = [
+        {"claim": str(s.get("claim", ""))[:200], "evidence_id": s.get("evidence_id")}
+        for s in sized
+        if s.get("evidence_id") in counted
+    ]
     sized = [s for s in sized if s.get("evidence_id") not in counted]
     steps, s_bad = citations.verify(sized, by_id, keep=("effect_pp",))
     kept, unsupported = agents.support_check(drivers + steps, by_id, run.meter, run.online)
@@ -177,24 +223,41 @@ def _degraded(run: Run, debate_out: dict, judgement: dict) -> dict | None:
         agents_down.append("judge")
     if not agents_down:
         return None
-    return {"agents": agents_down,
-            "message": (f"The AI service is busy, so {', '.join(a.title() for a in agents_down)} used rule-based "
-                        "picks from the same checked evidence this run. Everything shown is still cited and screened; "
-                        "re-run in a minute for the full AI debate.")}
+    return {
+        "agents": agents_down,
+        "message": (
+            f"The AI service is busy, so {', '.join(a.title() for a in agents_down)} used rule-based "
+            "picks from the same checked evidence this run. Everything shown is still cited and screened; "
+            "re-run in a minute for the full AI debate."
+        ),
+    }
 
 
 def _forecast(ticker: str, judgement: dict, prior: float, comps: list, stats: dict | None = None) -> dict:
     p, llm_p, direction = agents.finalize_probability(judgement.get("llm_probability"), prior)
-    return {"direction": direction, "probability": p, "horizon": "4 weeks", "benchmark": "NIFTY 50",
-            "range": scenarios.probability_range(p),
-            "tested_edge": scenarios.tested_edge(prior),
-            "scenarios": scenarios.scenarios(p, (stats or {}).get("tracking_error")),
-            "statement": f"{p:.0%} probability that {ticker} beats the NIFTY 50 over the next 4 weeks",
-            "llm_probability": llm_p, "statistical_prior": prior, "prior_components": comps,
-            "reasoning": agents.reasoning_ladder(prior, comps, judgement.get("reasoning_steps", []), llm_p, p,
-                                                 rejected=bool(judgement.get("consistency_rejected"))),
-            "double_counted": judgement.get("double_counted", []),
-            "blend": "final = 50% judge + 50% statistical prior, clamped to 20-80%"}
+    return {
+        "direction": direction,
+        "probability": p,
+        "horizon": "4 weeks",
+        "benchmark": "NIFTY 50",
+        "range": scenarios.probability_range(p),
+        "tested_edge": scenarios.tested_edge(prior),
+        "scenarios": scenarios.scenarios(p, (stats or {}).get("tracking_error")),
+        "statement": f"{p:.0%} probability that {ticker} beats the NIFTY 50 over the next 4 weeks",
+        "llm_probability": llm_p,
+        "statistical_prior": prior,
+        "prior_components": comps,
+        "reasoning": agents.reasoning_ladder(
+            prior,
+            comps,
+            judgement.get("reasoning_steps", []),
+            llm_p,
+            p,
+            rejected=bool(judgement.get("consistency_rejected")),
+        ),
+        "double_counted": judgement.get("double_counted", []),
+        "blend": "final = 50% judge + 50% statistical prior, clamped to 20-80%",
+    }
 
 
 Progress = Callable[..., None]
@@ -221,9 +284,11 @@ def _position_returns(res: dict, days: int = 120) -> dict:
     return out
 
 
-def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None = None,
-                 progress: Progress | None = None) -> dict:
+def run_analysis(
+    ticker: str, feed: list[dict] | None = None, memo: str | None = None, progress: Progress | None = None
+) -> dict:
     """Full research run. `progress(stage, **details)` is called as each real step finishes (for streaming)."""
+
     def step(stage: str, **details: object) -> None:
         if progress:
             progress(stage, **details)
@@ -232,14 +297,24 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     res, run, evidence = _research(ticker, feed or [])
     meta, stats = res["meta"], res["stats"]
 
-    step("research", status="done", items=len(evidence), name=meta["name"],
-         sources=len({e["source"] for e in evidence}),
-         evidence=[{"id": e["id"], "kind": e.get("kind"), "origin": e.get("origin"), "source": e["source"]}
-                   for e in evidence])
+    step(
+        "research",
+        status="done",
+        items=len(evidence),
+        name=meta["name"],
+        sources=len({e["source"] for e in evidence}),
+        evidence=[
+            {"id": e["id"], "kind": e.get("kind"), "origin": e.get("origin"), "source": e["source"]} for e in evidence
+        ],
+    )
     step("screen", status="running")
     accepted, rejected = _screen(run, meta, evidence)
-    step("screen", status="done", accepted=len(accepted),
-         blocked=[{"id": r["id"], "status": r["status"]} for r in rejected])
+    step(
+        "screen",
+        status="done",
+        accepted=len(accepted),
+        blocked=[{"id": r["id"], "status": r["status"]} for r in rejected],
+    )
     by_id = {e["id"]: e for e in accepted}
     prior, comps = agents.quant_prior(stats, meta["sector"], accepted)
 
@@ -247,23 +322,39 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     new_acc, new_rej = _new_user_items(accepted, prev), _new_user_items(rejected, prev)
 
     debate_out, verified, dropped, judgement, reused, consistency = _debate_and_judge(
-        run, meta, accepted, by_id, prior, comps, prev, new_acc, step)
+        run, meta, accepted, by_id, prior, comps, prev, new_acc, step
+    )
     drivers, steps = judgement.get("key_drivers", []), judgement.get("reasoning_steps", [])
     forecast = _forecast(run.ticker, judgement, prior, comps, stats)
-    step("judge", status="done", probability=forecast["probability"], llm_probability=forecast["llm_probability"],
-         prior=prior, reused=reused)
+    step(
+        "judge",
+        status="done",
+        probability=forecast["probability"],
+        llm_probability=forecast["llm_probability"],
+        prior=prior,
+        reused=reused,
+    )
     step("explain", status="running")
-    change = _change(run, prev, forecast, new_acc, new_rej, consistency)
     thesis = agents.guard(judgement.get("thesis", ""), run.guard_log)
-    explanation = agents.explain(meta, forecast, thesis, rejected, change, run.meter, run.online, run.guard_log)
+    explanation, change = _explain_and_change(
+        run, meta, forecast, thesis, rejected, prev, new_acc, new_rej, consistency
+    )
 
     claims_total = sum(len(v) for v in verified.values()) + len(drivers) + len(steps) + len(dropped)
     result = {
-        "ticker": run.ticker, "meta": meta, "run_at": data.now(),
+        "ticker": run.ticker,
+        "meta": meta,
+        "run_at": data.now(),
         "run_number": (prev["run_number"] + 1) if prev else 1,
         "mode": "groq" if run.online else "offline (set GROQ_API_KEY for LLM agents)",
-        "models": {"debaters": llm.ROLE_MODELS, "judge": judgement.get("_model") or llm.BIG_MODEL,
-                   "explainer": llm.SMALL_MODEL, "injection_classifier": llm.GUARD_MODEL} if run.online else None,
+        "models": {
+            "debaters": llm.ROLE_MODELS,
+            "judge": judgement.get("_model") or llm.BIG_MODEL,
+            "explainer": llm.SMALL_MODEL,
+            "injection_classifier": llm.GUARD_MODEL,
+        }
+        if run.online
+        else None,
         "price": {k: stats[k] for k in ("last", "last_date", "r1m", "r3m", "r6m", "vol", "mdd", "beta", "idx_r3m")},
         "series": stats["series"],
         "forecast": forecast,
@@ -272,10 +363,20 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
         "what_would_change_my_mind": judgement.get("what_would_change_my_mind", []),
         "confidence_note": judgement.get("confidence_note"),
         "consistency_check": consistency,
-        "debate": {r: {"arguments": verified[r], "strongest_point": debate_out[r].get("strongest_point"),
-                       "model": debate_out[r].get("model"), "error": debate_out[r].get("error")} for r in verified},
-        "citations": {"claims_checked": claims_total, "verified": claims_total - len(dropped),
-                      "dropped_as_hallucination": dropped},
+        "debate": {
+            r: {
+                "arguments": verified[r],
+                "strongest_point": debate_out[r].get("strongest_point"),
+                "model": debate_out[r].get("model"),
+                "error": debate_out[r].get("error"),
+            }
+            for r in verified
+        },
+        "citations": {
+            "claims_checked": claims_total,
+            "verified": claims_total - len(dropped),
+            "dropped_as_hallucination": dropped,
+        },
         "evidence": accepted,
         "rejected": rejected,
         "change": change,
@@ -285,11 +386,20 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
         "degraded": _degraded(run, debate_out, judgement),
         "disclaimer": agents.DISCLAIMER,
     }
-    result["memo"] = sign_memo({
-        "ticker": run.ticker, "run_number": result["run_number"], "forecast": forecast,
-        "evidence_ids": [e["id"] for e in evidence], "prior": prior,
-        "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis,
-                  "reasoning_steps": [{k: s[k] for k in ("claim", "evidence_id", "quote", "effect_pp")} for s in steps]}})
+    result["memo"] = sign_memo(
+        {
+            "ticker": run.ticker,
+            "run_number": result["run_number"],
+            "forecast": forecast,
+            "evidence_ids": [e["id"] for e in evidence],
+            "prior": prior,
+            "judge": {
+                "llm_probability": forecast["llm_probability"],
+                "thesis": thesis,
+                "reasoning_steps": [{k: s[k] for k in ("claim", "evidence_id", "quote", "effect_pp")} for s in steps],
+            },
+        }
+    )
     result["position"] = _position(run.ticker, forecast, res)
     return result
 
@@ -301,26 +411,46 @@ def _research(ticker: str, feed: list[dict]) -> tuple[dict, Run, list[dict]]:
         res = data.research(ticker)
     except Exception as e:  # yfinance raises many types; surface one clean error
         raise AnalysisError(f"Could not fetch market data for {ticker}: {e}") from e
-    run = Run(ticker=res["meta"]["ticker"], online=llm.available(),
-              meter=llm.CostMeter(start=started), started=started)
+    run = Run(ticker=res["meta"]["ticker"], online=llm.available(), meter=llm.CostMeter(start=started), started=started)
     return res, run, [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker, feed)
 
 
-def _change(run: Run, prev: dict | None, forecast: dict, new_acc: list[dict], new_rej: list[dict],
-            consistency: str | None) -> str | None:
-    """'What changed' since the previous run, with the consistency check appended."""
-    change = agents.change_explanation(prev["forecast"] if prev else None, forecast, new_acc, new_rej,
-                                       run.meter, run.online)
-    if change and consistency:
-        change += " Consistency check: " + consistency
-    return change
+def _with_consistency(change: str | None, consistency: str | None) -> str | None:
+    return change + " Consistency check: " + consistency if change and consistency else change
+
+
+def _explain_and_change(
+    run: Run,
+    meta: dict,
+    forecast: dict,
+    thesis: str,
+    rejected: list[dict],
+    prev: dict | None,
+    new_acc: list[dict],
+    new_rej: list[dict],
+    consistency: str | None,
+) -> tuple[dict, str | None]:
+    """The plain-words explanation and the 'what changed' note, as two model calls at the same time.
+    The explainer is told the measured change (numbers and new items), so it does not wait for the other call."""
+    prev_forecast = prev["forecast"] if prev else None
+    told = _with_consistency(agents.change_summary(prev_forecast, forecast, new_acc, new_rej), consistency)
+    with ThreadPoolExecutor(max_workers=1) as ex:
+        pending = ex.submit(agents.change_explanation, prev_forecast, forecast, new_acc, new_rej, run.meter, run.online)
+        explanation = agents.explain(meta, forecast, thesis, rejected, told, run.meter, run.online, run.guard_log)
+        return explanation, _with_consistency(pending.result(), consistency)
 
 
 def _position(ticker: str, forecast: dict, res: dict) -> dict:
     """The candidate paper position the browser keeps and sends to /api/portfolio."""
     meta, stats, edge = res["meta"], res["stats"], forecast["tested_edge"]
-    return {"ticker": ticker, "prob": forecast["probability"], "direction": forecast["direction"],
-            "edge": bool(edge and edge["edge"] == "up"),
-            "sector": meta["sector"], "vol": stats["vol"],
-            "beta": stats["beta"] if stats["beta"] is not None else 1.0,
-            "price": stats["last"], **_position_returns(res)}
+    return {
+        "ticker": ticker,
+        "prob": forecast["probability"],
+        "direction": forecast["direction"],
+        "edge": bool(edge and edge["edge"] == "up"),
+        "sector": meta["sector"],
+        "vol": stats["vol"],
+        "beta": stats["beta"] if stats["beta"] is not None else 1.0,
+        "price": stats["last"],
+        **_position_returns(res),
+    }

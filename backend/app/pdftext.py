@@ -5,6 +5,7 @@ them: invisible render mode (Tr 3), white text, text under ~2 pt, or text placed
 Visible text is returned as is; hidden runs are wrapped in [[pdf-hidden]] markers, which the
 Gatekeeper reports as hidden content (and quarantines when they address an AI or the forecast).
 """
+
 from __future__ import annotations
 
 import io
@@ -12,8 +13,8 @@ import math
 
 from pypdf import PageObject, PdfReader
 
-MIN_POINTS = 2.0      # smaller than this is not readable on screen or paper
-WHITE = 0.92          # every colour channel above this reads as white on a white page
+MIN_POINTS = 2.0  # smaller than this is not readable on screen or paper
+WHITE = 0.92  # every colour channel above this reads as white on a white page
 OPEN, CLOSE = "[[pdf-hidden]]", "[[/pdf-hidden]]"
 
 
@@ -58,11 +59,17 @@ def _page(page: PageObject) -> tuple[list[str], list[tuple[str, str]]]:
         size_pt = (size or 0) * math.hypot(tm[0], tm[1]) * math.hypot(cm[0], cm[1])
         x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
         y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
-        why = ("invisible text mode" if state["tr"] in (3, 7)
-               else f"{size_pt:.1f} pt text" if size_pt < MIN_POINTS
-               else "white text" if min(state["fill"]) > WHITE
-               else "text placed off the page" if not (x0 - 2 <= x <= x1 + 2 and y0 - 2 <= y <= y1 + 2)
-               else None)
+        why = (
+            "invisible text mode"
+            if state["tr"] in (3, 7)
+            else f"{size_pt:.1f} pt text"
+            if size_pt < MIN_POINTS
+            else "white text"
+            if min(state["fill"]) > WHITE
+            else "text placed off the page"
+            if not (x0 - 2 <= x <= x1 + 2 and y0 - 2 <= y <= y1 + 2)
+            else None
+        )
         if why:
             hidden.append((why, t))
         else:

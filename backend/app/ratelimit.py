@@ -42,8 +42,9 @@ class RateLimiter:
                 q.popleft()
             if len(q) >= self.limit:
                 retry = int(self.window - (now - q[0])) + 1
-                raise HTTPException(429, f"Too many requests. Try again in {retry}s.",
-                                    headers={"Retry-After": str(retry)})
+                raise HTTPException(
+                    429, f"Too many requests. Try again in {retry}s.", headers={"Retry-After": str(retry)}
+                )
             q.append(now)
 
     def reset(self) -> None:

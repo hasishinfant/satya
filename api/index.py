@@ -1,4 +1,5 @@
 """Vercel entry point: serves the FastAPI app from backend/ as one Python function."""
+
 import os
 import sys
 

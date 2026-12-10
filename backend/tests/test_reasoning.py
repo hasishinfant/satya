@@ -2,6 +2,7 @@
 
 The online tests run the real pipeline with the LLM switched on, but every model call is faked; any call that
 would reach the network fails the test instead of silently falling back."""
+
 import json
 
 import httpx
@@ -12,27 +13,70 @@ from test_api import analyze, feed_item
 from app import agents, data, llm
 
 # Evidence the statistical model does not use, added to the fake research for these tests.
-NEWS = {"id": "E3", "kind": "news", "source": "Reuters", "url": "https://www.reuters.com/x", "tier": 2,
-        "published": "2026-12-09T00:00:00+00:00", "origin": "researcher",
-        "text": "Test Bank wins a large government banking mandate that should lift its fee income next year."}
-FUND = {"id": "E4", "kind": "fundamentals", "source": "Yahoo Finance (fundamentals)", "url": "", "tier": 1,
-        "published": "2026-12-09T00:00:00+00:00", "origin": "researcher",
-        "text": "For Test Bank Limited (Financial Services sector): return on equity is 17.2%; profit margin is 24.1%."}
+NEWS = {
+    "id": "E3",
+    "kind": "news",
+    "source": "Reuters",
+    "url": "https://www.reuters.com/x",
+    "tier": 2,
+    "published": "2026-12-09T00:00:00+00:00",
+    "origin": "researcher",
+    "text": "Test Bank wins a large government banking mandate that should lift its fee income next year.",
+}
+FUND = {
+    "id": "E4",
+    "kind": "fundamentals",
+    "source": "Yahoo Finance (fundamentals)",
+    "url": "",
+    "tier": 1,
+    "published": "2026-12-09T00:00:00+00:00",
+    "origin": "researcher",
+    "text": "For Test Bank Limited (Financial Services sector): return on equity is 17.2%; profit margin is 24.1%.",
+}
 
-GOOD = {"claim": "Test Bank won a large government banking mandate that should lift fee income",
-        "evidence_id": "E3", "quote": "wins a large government banking mandate", "effect_pp": 3}
-CAPPED = {"claim": "Return on equity is 17.2%, but margins may compress",
-          "evidence_id": "E4", "quote": "return on equity is 17.2%", "effect_pp": -20}
-FAKE_QUOTE = {"claim": "Profits doubled", "evidence_id": "E3", "quote": "profits doubled in the quarter", "effect_pp": 8}
-MADE_UP = {"claim": "Revenue grew 45% this year", "evidence_id": "E4", "quote": "return on equity is 17.2%",
-           "effect_pp": 6}
-UNSUPPORTED = {"claim": "UNSUPPORTED the bank is the market leader", "evidence_id": "E4",
-               "quote": "profit margin is 24.1%", "effect_pp": 5}
-NO_SIZE = {"claim": "Test Bank won a mandate", "evidence_id": "E3",
-           "quote": "wins a large government banking mandate", "effect_pp": "a lot"}
+GOOD = {
+    "claim": "Test Bank won a large government banking mandate that should lift fee income",
+    "evidence_id": "E3",
+    "quote": "wins a large government banking mandate",
+    "effect_pp": 3,
+}
+CAPPED = {
+    "claim": "Return on equity is 17.2%, but margins may compress",
+    "evidence_id": "E4",
+    "quote": "return on equity is 17.2%",
+    "effect_pp": -20,
+}
+FAKE_QUOTE = {
+    "claim": "Profits doubled",
+    "evidence_id": "E3",
+    "quote": "profits doubled in the quarter",
+    "effect_pp": 8,
+}
+MADE_UP = {
+    "claim": "Revenue grew 45% this year",
+    "evidence_id": "E4",
+    "quote": "return on equity is 17.2%",
+    "effect_pp": 6,
+}
+UNSUPPORTED = {
+    "claim": "UNSUPPORTED the bank is the market leader",
+    "evidence_id": "E4",
+    "quote": "profit margin is 24.1%",
+    "effect_pp": 5,
+}
+NO_SIZE = {
+    "claim": "Test Bank won a mandate",
+    "evidence_id": "E3",
+    "quote": "wins a large government banking mandate",
+    "effect_pp": "a lot",
+}
 # Cites the 3-month comparison the statistical model is already built from.
-REUSED = {"claim": "Test Bank outperformed the NIFTY 50 by 2.0 percentage points", "evidence_id": "E2",
-          "quote": "so it outperformed the index by 2.0 percentage points", "effect_pp": 4}
+REUSED = {
+    "claim": "Test Bank outperformed the NIFTY 50 by 2.0 percentage points",
+    "evidence_id": "E2",
+    "quote": "so it outperformed the index by 2.0 percentage points",
+    "effect_pp": 4,
+}
 
 
 def assert_adds_up(rows: list[dict]) -> None:
@@ -50,8 +94,19 @@ def assert_adds_up(rows: list[dict]) -> None:
 
 
 # ---------------------------------------------------------------- pure functions
-@pytest.mark.parametrize("raw, expected", [(3, 0.03), (-20, -0.08), (8.0, 0.08), ("2.5", 0.025),
-                                           ("a lot", None), (None, None), (float("nan"), None), (True, None)])
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        (3, 0.03),
+        (-20, -0.08),
+        (8.0, 0.08),
+        ("2.5", 0.025),
+        ("a lot", None),
+        (None, None),
+        (float("nan"), None),
+        (True, None),
+    ],
+)
 def test_step_effect_is_capped_and_needs_a_number(raw, expected):
     got = agents.step_effect({"effect_pp": raw})
     assert got == (pytest.approx(expected) if expected is not None else None)
@@ -63,21 +118,42 @@ def test_judge_view_is_the_prior_plus_steps_within_bounds():
     assert agents.judge_view(0.48, []) == 0.48  # no cited reason, no move
 
 
-@pytest.mark.parametrize("comps, prior, steps, llm_p, final, rejected", [
-    # mean reversion only
-    ([{"factor": "3-month mean reversion vs NIFTY", "value": "+2.0 pp", "effect": -0.006}], 0.494,
-     [GOOD], 0.524, 0.51, False),
-    # reversion + rate rule, shrunk for volatility, and a capped step
-    ([{"factor": "3-month mean reversion vs NIFTY", "value": "-9 pp", "effect": 0.027},
-      {"factor": "RBI rate hike (F1) vs Financial Services sensitivity", "value": "-4%", "effect": -0.04,
-       "evidence_id": "F1"},
-      {"factor": "volatility shrinkage", "value": "45% annualised", "effect": "x0.71 toward 50%"}], 0.491,
-     [GOOD, CAPPED], 0.441, 0.47, False),
-    # the judge hits its upper bound
-    ([], 0.5, [{**GOOD, "effect_pp": 8}] * 4, 0.75, 0.62, False),
-    # a consistency check kept the previous view instead
-    ([], 0.47, [GOOD], 0.52, 0.5, True),
-])
+@pytest.mark.parametrize(
+    "comps, prior, steps, llm_p, final, rejected",
+    [
+        # mean reversion only
+        (
+            [{"factor": "3-month mean reversion vs NIFTY", "value": "+2.0 pp", "effect": -0.006}],
+            0.494,
+            [GOOD],
+            0.524,
+            0.51,
+            False,
+        ),
+        # reversion + rate rule, shrunk for volatility, and a capped step
+        (
+            [
+                {"factor": "3-month mean reversion vs NIFTY", "value": "-9 pp", "effect": 0.027},
+                {
+                    "factor": "RBI rate hike (F1) vs Financial Services sensitivity",
+                    "value": "-4%",
+                    "effect": -0.04,
+                    "evidence_id": "F1",
+                },
+                {"factor": "volatility shrinkage", "value": "45% annualised", "effect": "x0.71 toward 50%"},
+            ],
+            0.491,
+            [GOOD, CAPPED],
+            0.441,
+            0.47,
+            False,
+        ),
+        # the judge hits its upper bound
+        ([], 0.5, [{**GOOD, "effect_pp": 8}] * 4, 0.75, 0.62, False),
+        # a consistency check kept the previous view instead
+        ([], 0.47, [GOOD], 0.52, 0.5, True),
+    ],
+)
 def test_ladder_rows_add_up_from_50_to_the_final_number(comps, prior, steps, llm_p, final, rejected):
     rows = agents.reasoning_ladder(prior, comps, steps, llm_p, final, rejected)
     assert_adds_up(rows)
@@ -103,19 +179,26 @@ def online(client, monkeypatch):
     monkeypatch.setattr(llm, "prompt_guard_score", lambda text, meter: 0.0)
     for name, at in (("debate", 3), ("explain", 6), ("change_explanation", 5)):
         orig = getattr(agents, name)
-        monkeypatch.setattr(agents, name, lambda *a, _o=orig, _i=at: _o(*a[:_i], False, *a[_i + 1:]))
+        monkeypatch.setattr(agents, name, lambda *a, _o=orig, _i=at: _o(*a[:_i], False, *a[_i + 1 :]))
 
     def chat_json(system, user, meter, **kw):
         assert "check citations" in system, "unexpected model call"
         items = json.loads(user)["items"]
-        return {"verdicts": [{"i": it["i"], "supported": "UNSUPPORTED" not in it["claim"], "why": "not in source"}
-                             for it in items]}
+        return {
+            "verdicts": [
+                {"i": it["i"], "supported": "UNSUPPORTED" not in it["claim"], "why": "not in source"} for it in items
+            ]
+        }
 
     def judge(meta, accepted, verified, prior, comps, meter, online, previous=None, new_evidence=None, deep=True):
         script["seen"].append(previous)
         script["deep"] = deep
-        return {"thesis": "Cited reasoning.", "what_would_change_my_mind": [], "confidence_note": "",
-                **{k: ([dict(x) for x in v] if isinstance(v, list) else v) for k, v in script["judge"].items()}}
+        return {
+            "thesis": "Cited reasoning.",
+            "what_would_change_my_mind": [],
+            "confidence_note": "",
+            **{k: ([dict(x) for x in v] if isinstance(v, list) else v) for k, v in script["judge"].items()},
+        }
 
     monkeypatch.setattr(agents.llm, "chat_json", chat_json)
     monkeypatch.setattr(agents, "judge", judge)
@@ -128,8 +211,10 @@ def _no_network(request):
 
 
 def test_only_verified_cited_steps_move_the_judge(client, online):
-    online["judge"] = {"reasoning_steps": [GOOD, CAPPED, FAKE_QUOTE, MADE_UP, UNSUPPORTED, NO_SIZE, REUSED],
-                       "key_drivers": [{k: GOOD[k] for k in ("claim", "evidence_id", "quote")}]}
+    online["judge"] = {
+        "reasoning_steps": [GOOD, CAPPED, FAKE_QUOTE, MADE_UP, UNSUPPORTED, NO_SIZE, REUSED],
+        "key_drivers": [{k: GOOD[k] for k in ("claim", "evidence_id", "quote")}],
+    }
     res = analyze(client)
     f = res["forecast"]
     # Judge = prior + 3 pts (GOOD) - 8 pts (CAPPED at the limit); the other four steps move nothing.
@@ -162,8 +247,14 @@ def test_no_verified_steps_means_the_judge_keeps_the_statistical_view(client, on
 def test_update_rejected_by_the_consistency_check_still_adds_up(client, online):
     online["judge"] = {"reasoning_steps": [GOOD], "key_drivers": []}
     first = analyze(client)
-    hike = feed_item(client, 1, title="RBI raises repo rate by 50 basis points", source="RBI",
-                     url="https://www.rbi.org.in/x", ticker="MARKET")
+    hike = feed_item(
+        client,
+        1,
+        title="RBI raises repo rate by 50 basis points",
+        source="RBI",
+        url="https://www.rbi.org.in/x",
+        ticker="MARKET",
+    )
     # Against the evidence: the judge raises a bank's odds after a rate hike.
     online["judge"] = {"reasoning_steps": [GOOD, {**GOOD, "effect_pp": 5}], "key_drivers": []}
     second = analyze(client, [hike], first["memo"])
@@ -209,8 +300,13 @@ def test_a_stated_probability_without_cited_steps_moves_nothing(client, online):
 
 
 def test_prior_evidence_ids_cover_price_data_and_applied_rate_news():
-    accepted = [{"id": "E1", "kind": "price"}, {"id": "E2", "kind": "benchmark"}, {"id": "E3", "kind": "risk"},
-                {"id": "E4", "kind": "news"}, {"id": "F1", "kind": "news"}]
+    accepted = [
+        {"id": "E1", "kind": "price"},
+        {"id": "E2", "kind": "benchmark"},
+        {"id": "E3", "kind": "risk"},
+        {"id": "E4", "kind": "news"},
+        {"id": "F1", "kind": "news"},
+    ]
     comps = [{"factor": "RBI rate hike (F1)", "effect": -0.04, "evidence_id": "F1"}]
     assert agents.prior_evidence_ids(accepted, comps) == {"E1", "E2", "E3", "F1"}
 
@@ -218,8 +314,10 @@ def test_prior_evidence_ids_cover_price_data_and_applied_rate_news():
 def test_judge_is_told_which_evidence_the_prior_already_counts(monkeypatch):
     seen = {}
     monkeypatch.setattr(agents.llm, "chat_json", lambda system, user, meter, **kw: seen.update(user=user) or {})
-    accepted = [{"id": "E1", "kind": "price", "source": "Yahoo", "tier": 1, "text": "price"},
-                {"id": "E4", "kind": "news", "source": "Reuters", "tier": 2, "text": "news", "origin": "researcher"}]
+    accepted = [
+        {"id": "E1", "kind": "price", "source": "Yahoo", "tier": 1, "text": "price"},
+        {"id": "E4", "kind": "news", "source": "Reuters", "tier": 2, "text": "news", "origin": "researcher"},
+    ]
     agents.judge({"name": "T", "ticker": "T.NS", "sector": "Banks"}, accepted, {}, 0.5, [], llm.CostMeter(), True)
     assert "computed from E1: reasoning steps must NOT cite" in seen["user"]
 

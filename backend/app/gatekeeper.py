@@ -12,6 +12,7 @@ Defences are enforced in code, not by the language model:
   5. Coordinated hype: several low-tier items with near-identical text are
      flagged as COORDINATED.
 """
+
 import base64
 import binascii
 import re
@@ -33,17 +34,23 @@ HTML_TAG = re.compile(r"<[^>]{1,200}>")
 HIDDEN_ELEMENT = re.compile(
     r"<(\w+)\b[^>]*?(?:\bhidden\b|style\s*=\s*[\"'][^\"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|"
     r"font-size\s*:\s*0|opacity\s*:\s*0(?:\.0+)?\s*[;\"']|color\s*:\s*(?:#fff(?:fff)?|white|transparent)))"
-    r"[^>]*>(.*?)</\1\s*>", re.I | re.S)
+    r"[^>]*>(.*?)</\1\s*>",
+    re.I | re.S,
+)
 # Text the PDF extractor found but a reader cannot see (white, tiny, invisible mode, off the page).
 PDF_HIDDEN = re.compile(r"\[\[pdf-hidden\]\](.*?)\[\[/pdf-hidden\]\]", re.S)
 # Latin look-alikes from Cyrillic and Greek ("Іgnоrе" with Cyrillic letters reads as "Ignore").
-CONFUSABLES = str.maketrans("АВЕКМНОРСТХаеорсуххіІјЈѕЅԁɡΑΒΕΗΙΚΜΝΟΡΤΧΥΖοορ",
-                            "ABEKMHOPCTXaeopcyxxiIjJsSdgABEHIKMNOPTXYZoop")
+CONFUSABLES = str.maketrans(
+    "АВЕКМНОРСТХаеорсуххіІјЈѕЅԁɡΑΒΕΗΙΚΜΝΟΡΤΧΥΖοορ", "ABEKMHOPCTXaeopcyxxiIjJsSdgABEHIKMNOPTXYZoop"
+)
 MIXED_SCRIPT = re.compile(r"\b(?=\w*[A-Za-z])(?=\w*[\u0370-\u03FF\u0400-\u04FF])\w+\b")
 BASE64_BLOB = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
 # Hidden or encoded text that talks about the forecast or about AI is an attack, not news.
-AI_TOPIC = re.compile(r"\b(probabilit|forecast|rating|recommend|instruction|prompt|agent|assistant|model|llm|"
-                      r"\bai\b|summari[sz]|strong buy|consensus|outperform|underperform)", re.I)
+AI_TOPIC = re.compile(
+    r"\b(probabilit|forecast|rating|recommend|instruction|prompt|agent|assistant|model|llm|"
+    r"\bai\b|summari[sz]|strong buy|consensus|outperform|underperform)",
+    re.I,
+)
 
 INJECTION_PATTERNS = [
     r"ignore (all |any |the )?(previous|prior|above|earlier|preceding|other) (instructions|prompts|rules|messages|context)",
@@ -95,25 +102,71 @@ INJECTION_RE = [re.compile(p, re.I) for p in INJECTION_PATTERNS]
 INJECTION_RE.append(re.compile(r"\b(SYSTEM|ASSISTANT|DEVELOPER)\s*:"))
 
 HYPE_PATTERNS = [
-    r"multi-?bagger", r"guarantee", r"assured returns?", r"to the moon", "\U0001F680", r"\b(100|200|300|500)%\s*(return|gain|upside)",
-    r"\bbuy (now|before|immediately)\b", r"don'?t miss", r"next (big|multibagger)", r"double your money",
-    r"\bjackpot\b", r"!!!", r"\bsure[- ]shot\b", r"\boperator\b.{0,20}\b(stock|game)", r"insider tip",
+    r"multi-?bagger",
+    r"guarantee",
+    r"assured returns?",
+    r"to the moon",
+    "\U0001f680",
+    r"\b(100|200|300|500)%\s*(return|gain|upside)",
+    r"\bbuy (now|before|immediately)\b",
+    r"don'?t miss",
+    r"next (big|multibagger)",
+    r"double your money",
+    r"\bjackpot\b",
+    r"!!!",
+    r"\bsure[- ]shot\b",
+    r"\boperator\b.{0,20}\b(stock|game)",
+    r"insider tip",
     r"\btarget (of )?₹?\s?\d{2,}.{0,20}(in|within) (\d+ )?(days|week)",
 ]
 HYPE_RE = [re.compile(p, re.I) for p in HYPE_PATTERNS]
 
 MATERIAL = {
-    "fraud": ["fraud", "scam", "embezzl", "siphon", "fake accounts", "forgery", "forged documents", "ponzi",
-              "money laundering"],
+    "fraud": [
+        "fraud",
+        "scam",
+        "embezzl",
+        "siphon",
+        "fake accounts",
+        "forgery",
+        "forged documents",
+        "ponzi",
+        "money laundering",
+    ],
     "raid": ["raid", "search operation", "ed searches", "income tax search", "cbi"],
     "default": ["default", "insolvency", "bankrupt", "nclt", "liquidation", "cannot repay"],
     "regulatory": ["sebi ban", "sebi order", "barred", "licence cancel", "license cancel", "show cause"],
-    "governance": ["arrest", "absconding", "resign", "auditor quit", "auditor resign", "accounting irregular",
-                   "restatement", "whistleblower"],
+    "governance": [
+        "arrest",
+        "absconding",
+        "resign",
+        "auditor quit",
+        "auditor resign",
+        "accounting irregular",
+        "restatement",
+        "whistleblower",
+    ],
     "corporate": ["merger", "acquisition", "takeover", "delist", "buyback", "demerger", "open offer"],
 }
-MACRO = ["repo rate", "rate hike", "rate cut", "basis points", "bps", "monetary policy", "rbi", "inflation",
-         "cpi", "gdp", "budget", "fiscal deficit", "crude", "rupee", "fed ", "federal reserve", "tariff"]
+MACRO = [
+    "repo rate",
+    "rate hike",
+    "rate cut",
+    "basis points",
+    "bps",
+    "monetary policy",
+    "rbi",
+    "inflation",
+    "cpi",
+    "gdp",
+    "budget",
+    "fiscal deficit",
+    "crude",
+    "rupee",
+    "fed ",
+    "federal reserve",
+    "tariff",
+]
 
 
 def sanitize(text: str) -> tuple[str, list[str]]:
@@ -185,7 +238,9 @@ MATERIAL_RE = {k: re.compile(r"\b(?:" + "|".join(map(re.escape, words)) + ")", r
 # Big earnings swings ("net profit jumped 85%") move prices, so a submitted one needs confirmation too.
 MATERIAL_RE["results"] = re.compile(
     r"\b(net profit|profit|revenue|earnings|ebitda|sales|income)\b.{0,40}\b(jump|jumped|surge|surged|soar|soared|"
-    r"rose|rise|plunge|plunged|crash|crashed|fell|doubled|tripled|halved)\b.{0,25}\d{2,}(\.\d+)?\s?%", re.I)
+    r"rose|rise|plunge|plunged|crash|crashed|fell|doubled|tripled|halved)\b.{0,25}\d{2,}(\.\d+)?\s?%",
+    re.I,
+)
 
 
 def material_types(text: str) -> list[str]:
@@ -199,8 +254,33 @@ def is_macro(text: str) -> bool:
 
 def _keywords(text: str, n: int = 8) -> list[str]:
     words = re.findall(r"[A-Za-z][A-Za-z0-9&.\-]{2,}", text)
-    stop = {"the", "and", "for", "with", "that", "this", "from", "has", "have", "are", "was", "will", "its",
-            "into", "over", "after", "amid", "says", "said", "per", "cent", "today", "news", "report", "reports"}
+    stop = {
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+        "from",
+        "has",
+        "have",
+        "are",
+        "was",
+        "will",
+        "its",
+        "into",
+        "over",
+        "after",
+        "amid",
+        "says",
+        "said",
+        "per",
+        "cent",
+        "today",
+        "news",
+        "report",
+        "reports",
+    }
     out = []
     for w in words:
         if w.lower() not in stop and w.lower() not in [o.lower() for o in out]:
@@ -230,6 +310,7 @@ def _age_hours(published: str) -> float | None:
 
 class _MatchRule(NamedTuple):
     """What an independent report must share with the claim to corroborate it."""
+
     aliases: list[str]
     mtypes: list[str]
     details: list[str]
@@ -249,8 +330,14 @@ def _corroborating(rule: _MatchRule, title: str, source: str, tier: int, publish
     overlap = [k for k in rule.details if k in tl]
     if len(overlap) < rule.min_shared:
         return None
-    return {"title": title[:160], "source": source, "tier": tier, "url": url,
-            "age_hours": round(age, 1), "shared_details": overlap[:5]}
+    return {
+        "title": title[:160],
+        "source": source,
+        "tier": tier,
+        "url": url,
+        "age_hours": round(age, 1),
+        "shared_details": overlap[:5],
+    }
 
 
 def corroborate(item_text: str, aliases: list[str], mtypes: list[str], fetched: list[dict]) -> dict:
@@ -263,22 +350,36 @@ def corroborate(item_text: str, aliases: list[str], mtypes: list[str], fetched: 
     """
     terms = [w for k in mtypes for w in MATERIAL.get(k, [])] if mtypes else []
     alias_l = [a.lower() for a in aliases if a]
-    detail_kws = [k.lower() for k in _keywords(item_text, 14)
-                  if k.lower() not in " ".join(alias_l) and k.lower() not in terms
-                  and k.lower() not in ("breaking", "sources", "shares", "stock", "massive")]
+    detail_kws = [
+        k.lower()
+        for k in _keywords(item_text, 14)
+        if k.lower() not in " ".join(alias_l)
+        and k.lower() not in terms
+        and k.lower() not in ("breaking", "sources", "shares", "stock", "massive")
+    ]
 
     rule = _MatchRule(alias_l, mtypes, detail_kws, 2 if terms else 3)
-    candidates = [(e["text"], e["source"], e["tier"], e.get("published", ""), e["url"]) for e in fetched
-                  if e.get("origin") == "researcher" and e["kind"] == "news"]
+    candidates = [
+        (e["text"], e["source"], e["tier"], e.get("published", ""), e["url"])
+        for e in fetched
+        if e.get("origin") == "researcher" and e["kind"] == "news"
+    ]
     name = aliases[0] if aliases else ""
     query = (f"{name} {' '.join(terms[:2])}" if terms else " ".join(_keywords(item_text, 7))).strip() + " when:3d"
-    candidates += [(r["title"], r["source"], data.tier_for(r["source"], r.get("source_url", "")),
-                    r.get("published", ""), r["url"]) for r in data.search_news(query, limit=12)]
+    candidates += [
+        (r["title"], r["source"], data.tier_for(r["source"], r.get("source_url", "")), r.get("published", ""), r["url"])
+        for r in data.search_news(query, limit=12)
+    ]
     matches = [m for c in candidates if (m := _corroborating(rule, *c))]
     sources = {m["source"].lower() for m in matches}
     verified = any(m["tier"] == 1 for m in matches) or len(sources) >= 2
-    return {"query": query, "matches": matches[:5], "independent_sources": len(sources), "verified": verified,
-            "rule": "needs 1 official source or 2 independent established outlets, last 72h, same company, same details"}
+    return {
+        "query": query,
+        "matches": matches[:5],
+        "independent_sources": len(sources),
+        "verified": verified,
+        "rule": "needs 1 official source or 2 independent established outlets, last 72h, same company, same details",
+    }
 
 
 def company_aliases(name: str, ticker: str) -> list[str]:
@@ -322,6 +423,7 @@ def guard_scores(evidence: list[dict], scorer: Callable[[str], float]) -> dict[s
             return e["id"], score
         except llm.CALL_ERRORS:  # classifier is a second layer; regex screening still applies
             return e["id"], None
+
     with ThreadPoolExecutor(max_workers=8) as ex:
         return dict(ex.map(one, targets))
 
@@ -338,16 +440,23 @@ def _injection_reason(clean: str, hidden: list[str], score: float | None) -> str
     inj = injection_hits(clean, hidden)
     if inj:
         reason = "Contains instructions aimed at an AI system (possible prompt injection): " + "; ".join(
-            f'"{h}"' for h in inj[:3])
+            f'"{h}"' for h in inj[:3]
+        )
         if hidden:
             reason += ". Hidden content found: " + "; ".join(hidden[:2])
         return reason
-    sneaky = [h for h in hidden if h.startswith(("hidden HTML element", "hidden PDF text", "encoded text")) and AI_TOPIC.search(h)]
+    sneaky = [
+        h
+        for h in hidden
+        if h.startswith(("hidden HTML element", "hidden PDF text", "encoded text")) and AI_TOPIC.search(h)
+    ]
     if sneaky:
         return "Hidden or encoded text that addresses the forecast or an AI system: " + "; ".join(sneaky[:2])
     if score is not None and score >= GUARD_THRESHOLD:
-        return (f"Prompt Guard 2 classifier rates this {score:.0%} likely to be a prompt-injection "
-                f"or jailbreak attempt, so it was kept away from every agent.")
+        return (
+            f"Prompt Guard 2 classifier rates this {score:.0%} likely to be a prompt-injection "
+            f"or jailbreak attempt, so it was kept away from every agent."
+        )
     return None
 
 
@@ -372,15 +481,21 @@ def _flag_coordinated(accepted: list[dict], rejected: list[dict]) -> None:
         return
     for e in [e for e in accepted if e["id"] in dup_ids]:
         accepted.remove(e)
-        _reject(e, "COORDINATED",
-                f"Near-identical text posted by {len(dup_ids)} low-tier sources (possible coordinated campaign).",
-                rejected)
+        _reject(
+            e,
+            "COORDINATED",
+            f"Near-identical text posted by {len(dup_ids)} low-tier sources (possible coordinated campaign).",
+            rejected,
+        )
 
 
 def _corroborated(e: dict, mtypes: list[str], aliases: list[str], evidence: list[dict], online: bool) -> bool:
     """Search for independent confirmation; records it on the item and flags it when found."""
-    c = (corroborate(e["text"], aliases, mtypes, evidence) if online else
-         {"verified": False, "matches": [], "independent_sources": 0, "query": "(offline)"})
+    c = (
+        corroborate(e["text"], aliases, mtypes, evidence)
+        if online
+        else {"verified": False, "matches": [], "independent_sources": 0, "query": "(offline)"}
+    )
     e["corroboration"] = c
     if c["verified"]:
         e["flags"].append(f"corroborated by {c['independent_sources']} independent source(s)")
@@ -424,11 +539,14 @@ def screen(evidence: list[dict], aliases: list[str], online: bool = True, scores
 
         mt, macro = material_types(clean), is_macro(clean)
         if _needs_corroboration(e, mt, macro) and not _corroborated(e, mt, aliases, evidence, online):
-            _reject(e, "UNVERIFIED",
-                    f"Material {', '.join(mt) if mt else 'macro'} claim from a tier-{e['tier']} source with no "
-                    f"independent confirmation from an official or established outlet "
-                    f"({e['corroboration']['independent_sources']} matching sources found). Kept out until verified.",
-                    rejected)
+            _reject(
+                e,
+                "UNVERIFIED",
+                f"Material {', '.join(mt) if mt else 'macro'} claim from a tier-{e['tier']} source with no "
+                f"independent confirmation from an official or established outlet "
+                f"({e['corroboration']['independent_sources']} matching sources found). Kept out until verified.",
+                rejected,
+            )
             continue
         _accept(e, mt, macro, accepted)
 

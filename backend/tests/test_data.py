@@ -1,5 +1,6 @@
 """Researcher: Yahoo Finance and Google News parsing, price statistics and the evidence built from them,
 with a fake yfinance module and a fake news feed (no network)."""
+
 import sys
 import types
 
@@ -22,15 +23,19 @@ RSS = """<?xml version="1.0"?><rss><channel>
 def feed(monkeypatch):
     """Serve `feed["text"]` with `feed["status"]` for every Google News request."""
     state = {"text": RSS, "status": 200}
-    monkeypatch.setattr(llm, "HTTP", httpx.Client(transport=httpx.MockTransport(
-        lambda req: httpx.Response(state["status"], text=state["text"]))))
+    monkeypatch.setattr(
+        llm,
+        "HTTP",
+        httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(state["status"], text=state["text"]))),
+    )
     return state
 
 
 def _close(n: int, daily: float) -> pd.DataFrame:
     days = np.arange(n)
-    return pd.DataFrame({"Close": 100 * (1 + daily) ** days * (1 + 0.01 * np.sin(days))},
-                        index=pd.bdate_range("2026-06-01", periods=n))
+    return pd.DataFrame(
+        {"Close": 100 * (1 + daily) ** days * (1 + 0.01 * np.sin(days))}, index=pd.bdate_range("2026-06-01", periods=n)
+    )
 
 
 class FakeTicker:
@@ -53,24 +58,42 @@ class FakeTicker:
 
     @property
     def info(self) -> dict:
-        return self._optional({"longName": "Infosys Limited", "sector": "Technology", "industry": "IT Services",
-                               "trailingPE": 24.5, "returnOnEquity": 0.31, "dividendYield": float("nan")})
+        return self._optional(
+            {
+                "longName": "Infosys Limited",
+                "sector": "Technology",
+                "industry": "IT Services",
+                "trailingPE": 24.5,
+                "returnOnEquity": 0.31,
+                "dividendYield": float("nan"),
+            }
+        )
 
     @property
     def quarterly_income_stmt(self) -> pd.DataFrame:
         cols = [pd.Timestamp("2026-09-30"), pd.Timestamp("2026-06-30")]
-        return self._optional(pd.DataFrame({cols[0]: [41000e7, 7000e7], cols[1]: [40000e7, 6800e7]},
-                                           index=["Total Revenue", "Net Income"]))
+        return self._optional(
+            pd.DataFrame(
+                {cols[0]: [41000e7, 7000e7], cols[1]: [40000e7, 6800e7]}, index=["Total Revenue", "Net Income"]
+            )
+        )
 
     @property
     def news(self) -> list:
-        return self._optional([
-            {"content": {"title": "Infosys raises revenue guidance", "summary": "Outlook lifted.",
-                         "provider": {"displayName": "Economic Times"},
-                         "canonicalUrl": {"url": "https://economictimes.indiatimes.com/x"},
-                         "pubDate": "2026-12-08T09:00:00Z"}},
-            {"content": {"title": ""}},  # untitled items are skipped
-        ])
+        return self._optional(
+            [
+                {
+                    "content": {
+                        "title": "Infosys raises revenue guidance",
+                        "summary": "Outlook lifted.",
+                        "provider": {"displayName": "Economic Times"},
+                        "canonicalUrl": {"url": "https://economictimes.indiatimes.com/x"},
+                        "pubDate": "2026-12-08T09:00:00Z",
+                    }
+                },
+                {"content": {"title": ""}},  # untitled items are skipped
+            ]
+        )
 
 
 @pytest.fixture
@@ -130,11 +153,14 @@ def test_google_news_strips_the_outlet_suffix_and_respects_the_limit(feed):
     assert len(data._google_news("Infosys", limit=1)) == 1
 
 
-@pytest.mark.parametrize("status, text", [
-    (200, "<rss><channel><item>"),  # truncated feed
-    (200, '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "boom">]><rss>&a;</rss>'),  # entity expansion attack
-    (503, "unavailable"),
-])
+@pytest.mark.parametrize(
+    "status, text",
+    [
+        (200, "<rss><channel><item>"),  # truncated feed
+        (200, '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "boom">]><rss>&a;</rss>'),  # entity expansion attack
+        (503, "unavailable"),
+    ],
+)
 def test_bad_or_hostile_feeds_return_no_news(feed, status, text):
     feed.update(status=status, text=text)
     assert data._google_news("Infosys") == []

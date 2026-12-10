@@ -2,6 +2,7 @@
 
 Unsourced or misquoted claims are treated as hallucinations and dropped.
 """
+
 import re
 from difflib import SequenceMatcher
 
@@ -30,7 +31,7 @@ def locate(quote: str, text: str) -> tuple[str, int, int] | None:
     # Allow light paraphrase only if a long contiguous span matches and the overall window is close.
     if m.size >= max(12, int(len(q) * 0.6)):
         start = max(0, m.a - m.b)
-        window = t[start:start + len(q) + 10]
+        window = t[start : start + len(q) + 10]
         # Wording may differ slightly, numbers may not: every number quoted must be in the source.
         if SequenceMatcher(None, window, q, autojunk=False).ratio() >= 0.85 and _numbers(q) <= _numbers(t):
             return ("near-exact", start, start + len(q))
@@ -57,7 +58,8 @@ def locate_elided(quote: str, text: str) -> tuple[str, int, int] | None:
 DATA_NUM = re.compile(
     r"(?P<cur>₹|\brs\.?\s?|\binr\s?)?(?P<num>[+\-−]?\d[\d,]*(?:\.\d+)?)\s?"
     r"(?P<unit>%|pp\b|percentage points?|percent\b|crore\b|cr\b|lakh\b|bn\b|billion\b|mn\b|million\b|x\b)?",
-    re.I)
+    re.I,
+)
 
 
 def _data_numbers(text: str) -> list[tuple[str, float, int]]:
@@ -77,18 +79,18 @@ def _data_numbers(text: str) -> list[tuple[str, float, int]]:
 
 def unsupported_numbers(claim: str, source_text: str) -> list[str]:
     """Data numbers in the claim that appear nowhere in the cited evidence (allowing for rounding)."""
-    have = [v for _, v, _ in _data_numbers(source_text)] + [abs(float(n.replace(",", ""))) for n in
-                                                            re.findall(r"\d[\d,]*(?:\.\d+)?", source_text)]
+    have = [v for _, v, _ in _data_numbers(source_text)] + [
+        abs(float(n.replace(",", ""))) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", source_text)
+    ]
     missing = []
     for shown, val, decimals in _data_numbers(claim):
-        tol = 0.5 * 10 ** -decimals + 1e-9
+        tol = 0.5 * 10**-decimals + 1e-9
         if not any(abs(val - h) <= tol for h in have):
             missing.append(shown)
     return missing
 
 
-def verify(claims: list[dict], evidence: dict[str, dict],
-           keep: tuple[str, ...] = ()) -> tuple[list[dict], list[dict]]:
+def verify(claims: list[dict], evidence: dict[str, dict], keep: tuple[str, ...] = ()) -> tuple[list[dict], list[dict]]:
     """Keep claims whose quote is really in the cited evidence and whose numbers match it.
     `keep` names extra fields to carry over from each claim (for example a reasoning step's effect)."""
     ok, dropped = [], []
@@ -113,8 +115,20 @@ def verify(claims: list[dict], evidence: dict[str, dict],
             continue
         made_up = unsupported_numbers(claim, e["text"])
         if made_up:
-            dropped.append({**c, "why": f"claim states {', '.join(made_up[:3])}, which is not in the cited source {eid}"})
+            dropped.append(
+                {**c, "why": f"claim states {', '.join(made_up[:3])}, which is not in the cited source {eid}"}
+            )
             continue
-        ok.append({**{k: c[k] for k in keep if k in c}, "claim": claim, "evidence_id": eid, "quote": quote, "match": loc[0],
-                   "source": e["source"], "url": e["url"], "tier": e["tier"]})
+        ok.append(
+            {
+                **{k: c[k] for k in keep if k in c},
+                "claim": claim,
+                "evidence_id": eid,
+                "quote": quote,
+                "match": loc[0],
+                "source": e["source"],
+                "url": e["url"],
+                "tier": e["tier"],
+            }
+        )
     return ok, dropped

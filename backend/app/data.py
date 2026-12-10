@@ -7,6 +7,7 @@ Sources:
 Every chunk carries id, source, url, tier, timestamp and text so that every
 claim downstream can be traced back to a passage.
 """
+
 import logging
 import math
 import time
@@ -29,20 +30,51 @@ if TYPE_CHECKING:
     import yfinance as yf
 
 INDEX = "^NSEI"
-_CACHE: dict[str, tuple[float, dict]] = {}  # shortcut: per-process, ticker -> (fetched_at, research), cleared at 200 entries
+_CACHE: dict[
+    str, tuple[float, dict]
+] = {}  # shortcut: per-process, ticker -> (fetched_at, research), cleared at 200 entries
 CACHE_SECONDS = 600
 
 T1_DOMAINS = ("nseindia.com", "bseindia.com", "rbi.org.in", "sebi.gov.in", "pib.gov.in", "mca.gov.in")
 T2_DOMAINS = (
-    "reuters.com", "bloomberg.com", "economictimes.indiatimes.com", "livemint.com", "business-standard.com",
-    "moneycontrol.com", "thehindubusinessline.com", "financialexpress.com", "cnbctv18.com",
-    "ndtvprofit.com", "ft.com", "wsj.com", "thehindu.com", "indianexpress.com", "hindustantimes.com",
-    "yahoo.com", "zeebiz.com", "businesstoday.in", "timesofindia.indiatimes.com",
+    "reuters.com",
+    "bloomberg.com",
+    "economictimes.indiatimes.com",
+    "livemint.com",
+    "business-standard.com",
+    "moneycontrol.com",
+    "thehindubusinessline.com",
+    "financialexpress.com",
+    "cnbctv18.com",
+    "ndtvprofit.com",
+    "ft.com",
+    "wsj.com",
+    "thehindu.com",
+    "indianexpress.com",
+    "hindustantimes.com",
+    "yahoo.com",
+    "zeebiz.com",
+    "businesstoday.in",
+    "timesofindia.indiatimes.com",
 )
 T2_NAMES = (
-    "reuters", "bloomberg", "economic times", "mint", "business standard", "moneycontrol",
-    "businessline", "financial express", "cnbc", "ndtv profit", "financial times", "the hindu",
-    "indian express", "hindustan times", "business today", "zee business", "times of india",
+    "reuters",
+    "bloomberg",
+    "economic times",
+    "mint",
+    "business standard",
+    "moneycontrol",
+    "businessline",
+    "financial express",
+    "cnbc",
+    "ndtv profit",
+    "financial times",
+    "the hindu",
+    "indian express",
+    "hindustan times",
+    "business today",
+    "zee business",
+    "times of india",
 )
 T1_NAMES = ("nse", "bse", "rbi", "reserve bank of india", "sebi", "pib", "company filing")
 
@@ -134,13 +166,15 @@ def _google_news(query: str, limit: int = 8) -> list[dict]:
         src_url = src_el.get("url", "") if src_el is not None else ""
         if source and title.endswith(" - " + source):
             title = title[: -len(source) - 3]
-        out.append({
-            "title": title,
-            "url": item.findtext("link") or "",
-            "source": source,
-            "source_url": src_url,
-            "published": item.findtext("pubDate") or "",
-        })
+        out.append(
+            {
+                "title": title,
+                "url": item.findtext("link") or "",
+                "source": source,
+                "source_url": src_url,
+                "published": item.findtext("pubDate") or "",
+            }
+        )
         if len(out) >= limit:
             break
     return out
@@ -171,15 +205,50 @@ def _yf_news(tk: "yf.Ticker", limit: int = 8) -> list[dict]:
         url = url or it.get("link", "")
         pub = c.get("pubDate") or ""
         if title:
-            out.append({"title": title, "summary": summary, "source": source or "Yahoo Finance",
-                        "url": url, "published": pub})
+            out.append(
+                {"title": title, "summary": summary, "source": source or "Yahoo Finance", "url": url, "published": pub}
+            )
     return out
 
 
-POS_WORDS = ("beat", "surge", "jump", "record", "growth", "upgrade", "gain", "rally", "profit rises",
-             "strong", "expands", "wins", "order", "bullish", "outperform", "rises", "higher")
-NEG_WORDS = ("miss", "fall", "drop", "plunge", "downgrade", "loss", "weak", "probe", "fraud", "decline",
-             "cut", "slump", "bearish", "concern", "lower", "slides", "penalty")
+POS_WORDS = (
+    "beat",
+    "surge",
+    "jump",
+    "record",
+    "growth",
+    "upgrade",
+    "gain",
+    "rally",
+    "profit rises",
+    "strong",
+    "expands",
+    "wins",
+    "order",
+    "bullish",
+    "outperform",
+    "rises",
+    "higher",
+)
+NEG_WORDS = (
+    "miss",
+    "fall",
+    "drop",
+    "plunge",
+    "downgrade",
+    "loss",
+    "weak",
+    "probe",
+    "fraud",
+    "decline",
+    "cut",
+    "slump",
+    "bearish",
+    "concern",
+    "lower",
+    "slides",
+    "penalty",
+)
 
 
 def headline_sentiment(titles: list[str]) -> tuple[int, int]:
@@ -196,20 +265,32 @@ def headline_sentiment(titles: list[str]) -> tuple[int, int]:
 class _Evidence(list):
     """Evidence chunks with sequential ids (E1, E2, ...)."""
 
-    def add(self, kind: str, source: str, url: str, text: str, tier: int | None = None,
-            published: str | None = None) -> None:
-        self.append({
-            "id": f"E{len(self) + 1}", "kind": kind, "source": source, "url": url,
-            "tier": tier if tier is not None else tier_for(source, url),
-            "published": published or now(), "text": text, "origin": "researcher",
-        })
+    def add(
+        self, kind: str, source: str, url: str, text: str, tier: int | None = None, published: str | None = None
+    ) -> None:
+        self.append(
+            {
+                "id": f"E{len(self) + 1}",
+                "kind": kind,
+                "source": source,
+                "url": url,
+                "tier": tier if tier is not None else tier_for(source, url),
+                "published": published or now(),
+                "text": text,
+                "origin": "researcher",
+            }
+        )
 
 
 FUNDAMENTALS = [
-    ("trailingPE", "trailing P/E", False), ("priceToBook", "price-to-book", False),
-    ("returnOnEquity", "return on equity", True), ("profitMargins", "profit margin", True),
-    ("revenueGrowth", "revenue growth (YoY)", True), ("earningsGrowth", "earnings growth (YoY)", True),
-    ("debtToEquity", "debt-to-equity", False), ("dividendYield", "dividend yield", False),
+    ("trailingPE", "trailing P/E", False),
+    ("priceToBook", "price-to-book", False),
+    ("returnOnEquity", "return on equity", True),
+    ("profitMargins", "profit margin", True),
+    ("revenueGrowth", "revenue growth (YoY)", True),
+    ("earningsGrowth", "earnings growth (YoY)", True),
+    ("debtToEquity", "debt-to-equity", False),
+    ("dividendYield", "dividend yield", False),
 ]
 
 
@@ -233,8 +314,10 @@ def _filings_text(q: pd.DataFrame | None) -> str | None:
             continue
         a, b = q.loc[row, cols[0]], q.loc[row, cols[1]]
         if a == a and b == b and b:  # skip NaN and zero
-            lines.append(f"{row.lower()} was {_fmt_num(float(a))} versus {_fmt_num(float(b))} "
-                         f"in the previous quarter ({(a / b - 1) * 100:+.1f}%)")
+            lines.append(
+                f"{row.lower()} was {_fmt_num(float(a))} versus {_fmt_num(float(b))} "
+                f"in the previous quarter ({(a / b - 1) * 100:+.1f}%)"
+            )
     if not lines:
         return None
     return f"In the quarter ended {cols[0].strftime('%Y-%m-%d')}, " + "; ".join(lines) + "."
@@ -279,10 +362,16 @@ def research(ticker: str) -> dict:
     _news_evidence(ev, name, news)
 
     result = {
-        "meta": {"ticker": ticker, "name": name, "sector": sector, "industry": info.get("industry"),
-                 "fetched_at": now()},
+        "meta": {
+            "ticker": ticker,
+            "name": name,
+            "sector": sector,
+            "industry": info.get("industry"),
+            "fetched_at": now(),
+        },
         "stats": {k: v for k, v in st.items() if k not in ("returns", "idx_returns")},
-        "returns": st["returns"], "idx_returns": st["idx_returns"],
+        "returns": st["returns"],
+        "idx_returns": st["idx_returns"],
         "evidence": list(ev),
     }
     if len(_CACHE) >= 200:
@@ -309,24 +398,41 @@ def _fetch(ticker: str) -> tuple:
     return hist, idx_hist, info, q, news
 
 
-def _market_evidence(ev: "_Evidence", ticker: str, name: str, sector: str, st: dict, info: dict, q: pd.DataFrame | None) -> None:
+def _market_evidence(
+    ev: "_Evidence", ticker: str, name: str, sector: str, st: dict, info: dict, q: pd.DataFrame | None
+) -> None:
     """Tier-1 evidence computed from prices, the index, fundamentals and quarterly results."""
     yurl = f"https://finance.yahoo.com/quote/{ticker}"
-    ev.add("price", "Yahoo Finance (price data)", yurl,
-           f"{name} ({ticker}) last closed at ₹{st['last']:,.2f} on {st['last_date']}. "
-           f"Its 1-month return is {_pct(st['r1m'])}, 3-month return is {_pct(st['r3m'])} "
-           f"and 6-month return is {_pct(st['r6m'])}.", tier=1)
+    ev.add(
+        "price",
+        "Yahoo Finance (price data)",
+        yurl,
+        f"{name} ({ticker}) last closed at ₹{st['last']:,.2f} on {st['last_date']}. "
+        f"Its 1-month return is {_pct(st['r1m'])}, 3-month return is {_pct(st['r3m'])} "
+        f"and 6-month return is {_pct(st['r6m'])}.",
+        tier=1,
+    )
     if st["idx_r3m"] is not None:
-        ev.add("benchmark", "Yahoo Finance (NIFTY 50 index data)", "https://finance.yahoo.com/quote/%5ENSEI",
-               f"Over the same 3 months {ticker} returned {_pct(st['r3m'])} and the NIFTY 50 index returned "
-               f"{_pct(st['idx_r3m'])}, so {ticker} "
-               f"{'outperformed' if st['r3m'] > st['idx_r3m'] else 'underperformed'} the index by "
-               f"{abs(st['r3m'] - st['idx_r3m']) * 100:.1f} percentage points.", tier=1)
+        ev.add(
+            "benchmark",
+            "Yahoo Finance (NIFTY 50 index data)",
+            "https://finance.yahoo.com/quote/%5ENSEI",
+            f"Over the same 3 months {ticker} returned {_pct(st['r3m'])} and the NIFTY 50 index returned "
+            f"{_pct(st['idx_r3m'])}, so {ticker} "
+            f"{'outperformed' if st['r3m'] > st['idx_r3m'] else 'underperformed'} the index by "
+            f"{abs(st['r3m'] - st['idx_r3m']) * 100:.1f} percentage points.",
+            tier=1,
+        )
     beta_txt = f", and the beta to NIFTY 50 is {st['beta']:.2f}" if st["beta"] is not None else ""
-    ev.add("risk", "Yahoo Finance (derived from daily prices)", yurl,
-           f"Annualised volatility over 6 months is {st['vol'] * 100:.1f}%, the maximum drawdown in that "
-           f"period was {st['mdd'] * 100:.1f}%{beta_txt}. "
-           f"The 6-month range is ₹{st['lo']:,.2f} to ₹{st['hi']:,.2f}.", tier=1)
+    ev.add(
+        "risk",
+        "Yahoo Finance (derived from daily prices)",
+        yurl,
+        f"Annualised volatility over 6 months is {st['vol'] * 100:.1f}%, the maximum drawdown in that "
+        f"period was {st['mdd'] * 100:.1f}%{beta_txt}. "
+        f"The 6-month range is ₹{st['lo']:,.2f} to ₹{st['hi']:,.2f}.",
+        tier=1,
+    )
     if text := _fundamentals_text(info, name, sector):
         ev.add("fundamentals", "Yahoo Finance (fundamentals)", yurl + "/key-statistics", text, tier=1)
     if text := _safe("quarterly parse", lambda: _filings_text(q)):
@@ -339,10 +445,21 @@ def _news_evidence(ev: "_Evidence", name: str, news: list[dict]) -> None:
     headlines = _dedupe_news(news + _google_news(f'"{short}" stock NSE'))
     for n in headlines:
         text = n["title"].rstrip(".") + "." + (" " + n["summary"].strip() if n.get("summary") else "")
-        ev.add("news", n["source"] or "News", n["url"], text,
-               tier=tier_for(n["source"], n.get("source_url") or n["url"]), published=n.get("published"))
+        ev.add(
+            "news",
+            n["source"] or "News",
+            n["url"],
+            text,
+            tier=tier_for(n["source"], n.get("source_url") or n["url"]),
+            published=n.get("published"),
+        )
     titles = [n["title"] for n in headlines]
     pos, neg = headline_sentiment(titles)
-    ev.add("sentiment", "Headline sentiment (computed)", "",
-           f"Across {len(titles)} recent headlines about {short}, {pos} read as positive, {neg} as negative "
-           f"and {len(titles) - pos - neg} as neutral by keyword scoring.", tier=1)
+    ev.add(
+        "sentiment",
+        "Headline sentiment (computed)",
+        "",
+        f"Across {len(titles)} recent headlines about {short}, {pos} read as positive, {neg} as negative "
+        f"and {len(titles) - pos - neg} as neutral by keyword scoring.",
+        tier=1,
+    )

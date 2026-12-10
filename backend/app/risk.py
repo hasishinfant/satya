@@ -2,18 +2,19 @@
 
 Paper trading only. No orders are ever sent anywhere.
 """
+
 from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
 
 LIMITS = {
-    "max_position": 0.10,   # 10% of capital per stock
-    "max_sector": 0.30,     # 30% per sector
-    "max_drawdown": 0.15,   # portfolio drawdown budget (historical simulation)
-    "stop_loss": 0.08,      # per-position paper stop-loss
-    "min_prob": 0.51,       # more than 51% to beat NIFTY, and the statistical part must have a tested edge
-    "target_vol": 0.15,     # annualised volatility budget for the whole paper portfolio
+    "max_position": 0.10,  # 10% of capital per stock
+    "max_sector": 0.30,  # 30% per sector
+    "max_drawdown": 0.15,  # portfolio drawdown budget (historical simulation)
+    "stop_loss": 0.08,  # per-position paper stop-loss
+    "min_prob": 0.51,  # more than 51% to beat NIFTY, and the statistical part must have a tested edge
+    "target_vol": 0.15,  # annualised volatility budget for the whole paper portfolio
 }
 VAR_LEVEL = 0.95
 # Position size = SIZE_SCALE x edge / volatility. A 55% name at 25% volatility reaches the 10% cap;
@@ -23,9 +24,16 @@ CAPITAL = 1_000_000  # ₹10 lakh paper capital
 
 # Approximate one-day sensitivity of each sector to a surprise +50 bps RBI repo-rate hike.
 RATE_HIKE_SENSITIVITY = {
-    "Financial Services": -0.040, "Real Estate": -0.060, "Consumer Cyclical": -0.035,
-    "Industrials": -0.030, "Utilities": -0.025, "Basic Materials": -0.025, "Energy": -0.020,
-    "Communication Services": -0.020, "Consumer Defensive": -0.015, "Healthcare": -0.012,
+    "Financial Services": -0.040,
+    "Real Estate": -0.060,
+    "Consumer Cyclical": -0.035,
+    "Industrials": -0.030,
+    "Utilities": -0.025,
+    "Basic Materials": -0.025,
+    "Energy": -0.020,
+    "Communication Services": -0.020,
+    "Consumer Defensive": -0.015,
+    "Healthcare": -0.012,
     "Technology": -0.010,
 }
 
@@ -69,11 +77,15 @@ def _size(rows: list[dict], notes: list[str]) -> None:
         if want > LIMITS["max_position"]:
             notes.append(f"{r['ticker']}: capped at the {LIMITS['max_position']:.0%} position limit")
         if r["prob"] <= LIMITS["min_prob"]:
-            r["why_not"] = (f"{r['prob']:.0%} to beat NIFTY is no real edge (entry needs more than "
-                            f"{LIMITS['min_prob']:.0%}), so it stays in cash")
+            r["why_not"] = (
+                f"{r['prob']:.0%} to beat NIFTY is no real edge (entry needs more than "
+                f"{LIMITS['min_prob']:.0%}), so it stays in cash"
+            )
         elif not r["eligible"]:
-            r["why_not"] = ("no tested edge: in the backtest, forecasts like this one beat NIFTY about half the "
-                            "time, so it stays in cash")
+            r["why_not"] = (
+                "no tested edge: in the backtest, forecasts like this one beat NIFTY about half the "
+                "time, so it stays in cash"
+            )
 
 
 def _cap_sectors(rows: list[dict], notes: list[str]) -> dict[str, list[dict]]:
@@ -150,15 +162,20 @@ def risk_report(rows: list[dict], bench: pd.Series | None = None) -> dict:
         "total_return": round(float(curve.iloc[-1] - 1), 4),
         "nifty_return": round(float(bcurve.iloc[-1] - 1), 4) if bcurve is not None else None,
         "max_drawdown": round(float(dd.min()), 4),
-        "note": (f"Today's weights replayed over the last {len(port)} trading days. Hindsight: it shows how "
-                 "this mix behaves, not a track record (the weights were chosen today)."),
+        "note": (
+            f"Today's weights replayed over the last {len(port)} trading days. Hindsight: it shows how "
+            "this mix behaves, not a track record (the weights were chosen today)."
+        ),
     }
     return {
         "volatility": round(float(np.sqrt(var_p)), 4),
         "diversification": round(stand_alone / float(np.sqrt(var_p)), 2) if var_p > 0 else None,
-        "var_1d": round(var_1d, 4), "es_1d": round(es_1d, 4),
-        "var_1d_inr": round(var_1d * CAPITAL), "es_1d_inr": round(es_1d * CAPITAL),
-        "var_level": VAR_LEVEL, "days": int(len(port)),
+        "var_1d": round(var_1d, 4),
+        "es_1d": round(es_1d, 4),
+        "var_1d_inr": round(var_1d * CAPITAL),
+        "es_1d_inr": round(es_1d * CAPITAL),
+        "var_level": VAR_LEVEL,
+        "days": int(len(port)),
         "risk_share": {r["ticker"]: round(float(c), 3) for r, c in zip(held, contrib, strict=True)},
         "replay": replay,
         "method": "Historical simulation on daily returns; covariance-based volatility and risk shares.",
@@ -168,9 +185,15 @@ def risk_report(rows: list[dict], bench: pd.Series | None = None) -> dict:
 def build(analyses: dict[str, dict], bench: pd.Series | None = None) -> dict:
     """analyses: ticker -> {'prob', 'direction', 'sector', 'vol', 'beta', 'returns' (pd.Series), 'price'}.
     bench: NIFTY 50 daily returns on the same dates, for the replay."""
-    rows = [{**a, "ticker": t,
-             "eligible": a["prob"] > LIMITS["min_prob"] and a.get("edge", False),
-             "raw": max(a["prob"] - 0.5, 0) / max(a["vol"], 0.05)} for t, a in analyses.items()]
+    rows = [
+        {
+            **a,
+            "ticker": t,
+            "eligible": a["prob"] > LIMITS["min_prob"] and a.get("edge", False),
+            "raw": max(a["prob"] - 0.5, 0) / max(a["vol"], 0.05),
+        }
+        for t, a in analyses.items()
+    ]
     notes: list[str] = []
     _correlation_penalty(rows, notes)
     _size(rows, notes)
@@ -183,34 +206,63 @@ def build(analyses: dict[str, dict], bench: pd.Series | None = None) -> dict:
     positions = []
     for r in sorted(rows, key=lambda x: -x["weight"]):
         amt = r["weight"] * CAPITAL
-        positions.append({
-            "ticker": r["ticker"], "sector": r["sector"], "prob": round(r["prob"], 3), "direction": r["direction"],
-            "weight": round(r["weight"], 4), "amount_inr": round(amt), "price": r["price"],
-            "qty": int(amt // r["price"]) if r["price"] else 0,
-            "stop_loss": round(r["price"] * (1 - LIMITS["stop_loss"]), 2) if r["weight"] > 0 else None,
-            "why_not": r.get("why_not"), "avg_corr": r.get("avg_corr"),
-            "risk_share": report["risk_share"].get(r["ticker"], 0.0),
-        })
+        positions.append(
+            {
+                "ticker": r["ticker"],
+                "sector": r["sector"],
+                "prob": round(r["prob"], 3),
+                "direction": r["direction"],
+                "weight": round(r["weight"], 4),
+                "amount_inr": round(amt),
+                "price": r["price"],
+                "qty": int(amt // r["price"]) if r["price"] else 0,
+                "stop_loss": round(r["price"] * (1 - LIMITS["stop_loss"]), 2) if r["weight"] > 0 else None,
+                "why_not": r.get("why_not"),
+                "avg_corr": r.get("avg_corr"),
+                "risk_share": report["risk_share"].get(r["ticker"], 0.0),
+            }
+        )
 
     def shock(name: str, desc: str, fn: Callable[[dict], float]) -> dict:
         loss = sum(r["weight"] * fn(r) for r in rows)
-        return {"scenario": name, "description": desc, "portfolio_impact": round(loss, 4),
-                "impact_inr": round(loss * CAPITAL), "within_budget": loss > -LIMITS["max_drawdown"]}
+        return {
+            "scenario": name,
+            "description": desc,
+            "portfolio_impact": round(loss, 4),
+            "impact_inr": round(loss * CAPITAL),
+            "within_budget": loss > -LIMITS["max_drawdown"],
+        }
 
     top_sector = max(sectors, key=lambda s: sum(r["weight"] for r in sectors[s])) if rows else "-"
     stress = [
-        shock("RBI +50 bps surprise hike", "Sector rate sensitivities plus a 2% market drop scaled by beta",
-              lambda r: rate_sensitivity(r["sector"]) + r["beta"] * -0.02),
+        shock(
+            "RBI +50 bps surprise hike",
+            "Sector rate sensitivities plus a 2% market drop scaled by beta",
+            lambda r: rate_sensitivity(r["sector"]) + r["beta"] * -0.02,
+        ),
         shock("NIFTY -10% crash", "Each holding falls by beta x 10%", lambda r: r["beta"] * -0.10),
-        shock(f"{top_sector} sector -20%", "Largest sector exposure drops 20%",
-              lambda r: -0.20 if r["sector"] == top_sector else 0.0),
-        shock("Every stop-loss hit", f"All holdings fall {LIMITS['stop_loss']:.0%} and are exited",
-              lambda r: -LIMITS["stop_loss"]),
+        shock(
+            f"{top_sector} sector -20%",
+            "Largest sector exposure drops 20%",
+            lambda r: -0.20 if r["sector"] == top_sector else 0.0,
+        ),
+        shock(
+            "Every stop-loss hit",
+            f"All holdings fall {LIMITS['stop_loss']:.0%} and are exited",
+            lambda r: -LIMITS["stop_loss"],
+        ),
     ]
     sector_w = {s: round(sum(r["weight"] for r in rs), 4) for s, rs in sectors.items()}
     return {
-        "capital_inr": CAPITAL, "invested": round(invested, 4), "cash": round(1 - invested, 4),
-        "limits": LIMITS, "positions": positions, "sector_weights": sector_w,
-        "historical_drawdown": round(hist_dd, 4), "stress_tests": stress, "notes": notes, "risk": report,
+        "capital_inr": CAPITAL,
+        "invested": round(invested, 4),
+        "cash": round(1 - invested, 4),
+        "limits": LIMITS,
+        "positions": positions,
+        "sector_weights": sector_w,
+        "historical_drawdown": round(hist_dd, 4),
+        "stress_tests": stress,
+        "notes": notes,
+        "risk": report,
         "paper_only": True,
     }

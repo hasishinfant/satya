@@ -3,6 +3,7 @@
 If GROQ_API_KEY is not set, `available()` is False and agents fall back to a
 deterministic offline mode so the pipeline still runs end to end.
 """
+
 import json
 import os
 import threading
@@ -165,14 +166,19 @@ def _parse(data: dict, model: str) -> dict:
     return out
 
 
-def _attempt(model: str, system: str, user: str, temperature: float, meter: CostMeter,
-             reasoning: str | None = None) -> tuple[str, Any]:
+def _attempt(
+    model: str, system: str, user: str, temperature: float, meter: CostMeter, reasoning: str | None = None
+) -> tuple[str, Any]:
     """One HTTP call. Returns ("ok", dict) | ("rate", seconds) | ("json", msg) | ("next", msg) | ("retry", msg)."""
     headers = {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
     t0 = time.time()
     try:
-        r = HTTP.post(GROQ_URL, json=_body(model, system, user, temperature, reasoning), headers=headers,
-                       timeout=min(60.0, meter.check()))
+        r = HTTP.post(
+            GROQ_URL,
+            json=_body(model, system, user, temperature, reasoning),
+            headers=headers,
+            timeout=min(60.0, meter.check()),
+        )
     except httpx.HTTPError as e:
         return "retry", f"{model}: {e}"
     if r.status_code == 429:
@@ -194,8 +200,9 @@ def _attempt(model: str, system: str, user: str, temperature: float, meter: Cost
         return "json", f"{model}: {e}"
 
 
-def _try_model(m: str, system: str, user: str, temperature: float, meter: CostMeter,
-               reasoning: str | None = None) -> tuple[dict | None, str | None, float | None]:
+def _try_model(
+    m: str, system: str, user: str, temperature: float, meter: CostMeter, reasoning: str | None = None
+) -> tuple[dict | None, str | None, float | None]:
     """Up to two attempts on one model. Returns (answer, last error, rate-limit wait in seconds or None)."""
     temp, err, wait = temperature, None, None
     for attempt in range(2):
@@ -221,8 +228,15 @@ def _try_model(m: str, system: str, user: str, temperature: float, meter: CostMe
     return None, err, wait
 
 
-def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temperature: float = 0.2,
-              model: str | None = None, reasoning: str | None = None) -> dict:
+def chat_json(
+    system: str,
+    user: str,
+    meter: CostMeter,
+    big: bool = True,
+    temperature: float = 0.2,
+    model: str | None = None,
+    reasoning: str | None = None,
+) -> dict:
     """Call Groq and return a JSON object (with "_model" = the model that answered).
 
     Each model has its own per-minute token budget, so on a rate limit the call fails over to the
@@ -257,12 +271,16 @@ def prompt_guard_score(text: str, meter: CostMeter) -> float:
     The model has a short context window, so long text is scored in windows and the max is returned.
     """
     headers = {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
-    windows = [text[i:i + 1500] for i in range(0, min(len(text), 9000), 1200)] or [""]
+    windows = [text[i : i + 1500] for i in range(0, min(len(text), 9000), 1200)] or [""]
     best = 0.0
     for w in windows:
         t0 = time.time()
-        r = HTTP.post(GROQ_URL, headers=headers, timeout=min(20.0, meter.check()),
-                       json={"model": GUARD_MODEL, "messages": [{"role": "user", "content": w}]})
+        r = HTTP.post(
+            GROQ_URL,
+            headers=headers,
+            timeout=min(20.0, meter.check()),
+            json={"model": GUARD_MODEL, "messages": [{"role": "user", "content": w}]},
+        )
         r.raise_for_status()
         data = r.json()
         meter.add(GUARD_MODEL, data.get("usage", {}), time.time() - t0)

@@ -2,27 +2,40 @@
 // If the host buffers the stream, the stages simply arrive together with the result.
 export async function readStream(request, onStage) {
   const r = await request
-  if (!r.ok || !r.body) {
-    const j = await r.json().catch(() => ({}))
-    throw new Error(j.detail || `Request failed (${r.status})`)
-  }
+  if (!r.ok || !r.body) throw await failure(r)
   const reader = r.body.getReader(), dec = new TextDecoder()
   let buf = ''
   for (;;) {
     const { value, done } = await reader.read()
     if (value) buf += dec.decode(value, { stream: !done })
     if (done) buf += '\n' // a last line without its newline still counts
-    let nl
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1)
-      if (!line) continue
-      const e = JSON.parse(line)
-      if (e.type === 'stage') onStage(e)
-      else if (e.type === 'result') return e.data
-      else if (e.type === 'error') throw new Error(e.detail)
-    }
+    const [rest, result] = drain(buf, onStage)
+    if (result) return result.data
+    buf = rest
     if (done) throw new Error('The connection closed before the analysis finished. Please try again.')
   }
+}
+
+async function failure(r) {
+  const j = await r.json().catch(() => ({}))
+  return new Error(j.detail || `Request failed (${r.status})`)
+}
+
+// Handles every complete line in the buffer. Returns what is left over, and the result once it has arrived.
+function drain(buf, onStage) {
+  let nl
+  while ((nl = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1)
+    const result = line ? handle(JSON.parse(line), onStage) : null
+    if (result) return [buf, result]
+  }
+  return [buf, null]
+}
+
+function handle(e, onStage) {
+  if (e.type === 'error') throw new Error(e.detail)
+  if (e.type === 'stage') onStage(e)
+  return e.type === 'result' ? { data: e.data } : null
 }
 
 

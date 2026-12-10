@@ -21,6 +21,7 @@ News-driven adjustments (the RBI rate rule) are also left out: there is no point
 
 Run from backend/:  python -m app.backtest      (writes app/calibration.json)
 """
+
 # pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportCallIssue=false, reportReturnType=false, reportGeneralTypeIssues=false, reportAssignmentType=false
 # (pandas label indexing returns "Series | scalar" unions that pyright cannot narrow; this offline research
 #  script is checked by its own output instead. Every module the server runs is fully type-checked.)
@@ -37,13 +38,13 @@ from numpy.typing import ArrayLike
 from . import agents, data
 from .main import UNIVERSE
 
-HORIZON = 20         # trading days ahead (about 4 weeks), the forecast's horizon
-WINDOW = 126         # trading days of history the live app uses (period="6mo")
-STEP = 5             # one forecast per stock per week
+HORIZON = 20  # trading days ahead (about 4 weeks), the forecast's horizon
+WINDOW = 126  # trading days of history the live app uses (period="6mo")
+STEP = 5  # one forecast per stock per week
 YEARS = 4
 BINS = [0.0, 0.46, 0.49, 0.51, 0.54, 1.0]
-LEAN = 0.02          # the prior "leans" when it is at least 2 points from 50%
-COST = 0.001         # 0.1% per unit of turnover (brokerage, STT, slippage, roughly)
+LEAN = 0.02  # the prior "leans" when it is at least 2 points from 50%
+COST = 0.001  # 0.1% per unit of turnover (brokerage, STT, slippage, roughly)
 OUT = Path(__file__).with_name("calibration.json")
 
 
@@ -63,16 +64,23 @@ def forecasts(prices: dict[str, pd.Series], index: pd.Series) -> pd.DataFrame:
     prices = {t: c[c.index.isin(days)] for t, c in prices.items()}
     for end in range(WINDOW, len(days) - HORIZON, STEP):
         day, wk, fut = days[end - 1], days[end - 1 + STEP], days[end - 1 + HORIZON]
-        idx_hist = index.iloc[end - WINDOW:end].to_frame("Close")
+        idx_hist = index.iloc[end - WINDOW : end].to_frame("Close")
         for ticker, close in prices.items():
             hist = close.loc[:day]
             if len(hist) < WINDOW or hist.index[-1] != day or fut not in close.index or wk not in close.index:
                 continue
             stats = data._price_stats(hist.iloc[-WINDOW:].to_frame("Close"), idx_hist)  # live code path
             p, _ = agents.quant_prior(stats, "Unknown", [])  # no news: no rate-event adjustment
-            rows.append({"ticker": ticker, "date": day, "p": p,
-                         "beat": float(close[fut] / close[day] > index[fut] / index[day]),
-                         "r_week": close[wk] / close[day] - 1, "i_week": index[wk] / index[day] - 1})
+            rows.append(
+                {
+                    "ticker": ticker,
+                    "date": day,
+                    "p": p,
+                    "beat": float(close[fut] / close[day] > index[fut] / index[day]),
+                    "r_week": close[wk] / close[day] - 1,
+                    "i_week": index[wk] / index[day] - 1,
+                }
+            )
     return pd.DataFrame(rows)
 
 
@@ -84,8 +92,16 @@ def strategy(df: pd.DataFrame) -> dict:
         w = pd.Series(1 / len(picks), index=picks["ticker"]) if len(picks) else pd.Series(dtype=float)
         turnover = float(w.sub(prev_w, fill_value=0).abs().sum())
         gross = float((picks["r_week"] * (1 / len(picks))).sum()) if len(picks) else 0.0
-        weeks.append({"date": day, "strategy": gross - COST * turnover, "universe": float(g["r_week"].mean()),
-                      "nifty": float(g["i_week"].iloc[0]), "held": len(picks), "turnover": turnover})
+        weeks.append(
+            {
+                "date": day,
+                "strategy": gross - COST * turnover,
+                "universe": float(g["r_week"].mean()),
+                "nifty": float(g["i_week"].iloc[0]),
+                "held": len(picks),
+                "turnover": turnover,
+            }
+        )
         prev_w = w
     wk = pd.DataFrame(weeks).set_index("date")
     curves = (1 + wk[["strategy", "universe", "nifty"]]).cumprod()
@@ -97,19 +113,24 @@ def strategy(df: pd.DataFrame) -> dict:
     ann = lambda r: float((1 + r).prod() ** (52 / len(r)) - 1)  # noqa: E731
     return {
         "rule": f"weekly: equal weight in names with prior >= {0.5 + LEAN:.2f}, else cash; {COST:.1%} cost per turnover",
-        "weeks": int(len(wk)), "avg_names_held": round(float(wk["held"].mean()), 1),
+        "weeks": int(len(wk)),
+        "avg_names_held": round(float(wk["held"].mean()), 1),
         "total_return": {k: round(float(curves[k].iloc[-1] - 1), 4) for k in curves},
         "annualised": {k: round(ann(wk[k]), 4) for k in curves},
         "max_drawdown": round(float(dd.min()), 4),
         "weekly_excess_vs_universe": round(float(excess.mean()), 5),
         "weekly_excess_95ci": [round(float(lo), 5), round(float(hi), 5)],
         "beat_nifty_weeks": round(float((wk["strategy"] > wk["nifty"]).mean()), 3),
-        "caveat": ("Universe is today's NIFTY 50, so past members that dropped out are missing: that survivorship "
-                   "flatters the strategy and the equal-weight universe alike, which is why selection skill is "
-                   "measured against the universe, not against NIFTY."),
-        "curve": {"dates": [str(d.date()) for d in curves.index],
-                  **{k: [round(float(v), 4) for v in curves[k]] for k in curves},
-                  "drawdown": [round(float(v), 4) for v in dd]},
+        "caveat": (
+            "Universe is today's NIFTY 50, so past members that dropped out are missing: that survivorship "
+            "flatters the strategy and the equal-weight universe alike, which is why selection skill is "
+            "measured against the universe, not against NIFTY."
+        ),
+        "curve": {
+            "dates": [str(d.date()) for d in curves.index],
+            **{k: [round(float(v), 4) for v in curves[k]] for k in curves},
+            "drawdown": [round(float(v), 4) for v in dd],
+        },
     }
 
 
@@ -143,22 +164,31 @@ def summarise(df: pd.DataFrame) -> dict:
     b_model, b_half = _brier(p, y), _brier(np.full_like(p, 0.5), y)
     bins = []
     for iv, part in df.groupby(pd.cut(df["p"], BINS, include_lowest=True), observed=True):
-        bins.append({"range": f"{max(iv.left, 0):.2f}–{iv.right:.2f}",
-                     "n": int(len(part)), "predicted": round(float(part["p"].mean()), 3),
-                     "observed": round(float(part["beat"].mean()), 3)})
+        bins.append(
+            {
+                "range": f"{max(iv.left, 0):.2f}–{iv.right:.2f}",
+                "n": int(len(part)),
+                "predicted": round(float(part["p"].mean()), 3),
+                "observed": round(float(part["beat"].mean()), 3),
+            }
+        )
     lo, hi = _bootstrap_skill(df)
     leaning = df[(df["p"] - 0.5).abs() >= 0.02]
     return {
         "question": "P(stock beats NIFTY 50 over the next 20 trading days)",
         "model": "statistical prior only (agents.quant_prior); LLM Judge and news rules not backtested",
-        "universe": sorted(df["ticker"].unique()), "period": [str(df["date"].min().date()), str(df["date"].max().date())],
-        "forecasts": int(len(df)), "dates": int(df["date"].nunique()),
+        "universe": sorted(df["ticker"].unique()),
+        "period": [str(df["date"].min().date()), str(df["date"].max().date())],
+        "forecasts": int(len(df)),
+        "dates": int(df["date"].nunique()),
         "base_rate": round(base, 3),
-        "brier": round(b_model, 4), "brier_always_50": round(b_half, 4),
+        "brier": round(b_model, 4),
+        "brier_always_50": round(b_half, 4),
         "brier_skill_vs_50": round(1 - b_model / b_half, 4),
         "brier_gain_95ci": [round(lo, 4), round(hi, 4)],
         "hit_rate_when_leaning": round(float(((leaning["p"] > 0.5) == (leaning["beat"] == 1)).mean()), 3)
-        if len(leaning) else None,
+        if len(leaning)
+        else None,
         "share_leaning": round(len(leaning) / len(df), 3),
         "bins": bins,
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -169,8 +199,14 @@ def main() -> None:
     prices, index = _download()
     df = forecasts(prices, index)
     train, test = split(df)
-    summary = {**summarise(test), "strategy": strategy(test), "split": "headline = held-out TEST half (later dates); rule chosen on TRAIN half",
-               "train": {k: v for k, v in summarise(train).items() if k in ("period", "forecasts", "brier", "brier_always_50")}}
+    summary = {
+        **summarise(test),
+        "strategy": strategy(test),
+        "split": "headline = held-out TEST half (later dates); rule chosen on TRAIN half",
+        "train": {
+            k: v for k, v in summarise(train).items() if k in ("period", "forecasts", "brier", "brier_always_50")
+        },
+    }
     OUT.write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 

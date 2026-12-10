@@ -1,4 +1,5 @@
 """Groq client: failover, quota handling, retries and the time budget, against a scripted fake HTTP transport."""
+
 import json
 
 import httpx
@@ -11,8 +12,10 @@ BIG, QWEN, SMALL = "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20
 
 def ok(obj):
     content = obj if isinstance(obj, str) and obj.startswith("0.") else json.dumps(obj)
-    return lambda: httpx.Response(200, json={"choices": [{"message": {"content": content}}],
-                                             "usage": {"prompt_tokens": 100, "completion_tokens": 50}})
+    return lambda: httpx.Response(
+        200,
+        json={"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 100, "completion_tokens": 50}},
+    )
 
 
 def status(code, text="", retry_after=None):

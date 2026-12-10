@@ -2,6 +2,7 @@
 
 Run from the repo root after `npm run build`:  python backend/tests/e2e_server.py 8020
 """
+
 import os
 import sys
 from pathlib import Path

@@ -9,6 +9,7 @@ from its own recent tracking error and a centre chosen so that P(beat NIFTY) equ
 10th / 50th / 90th percentiles are the bear / base / bull cases. Fat tails make the extremes likelier
 than this suggests, which the output says.
 """
+
 from __future__ import annotations
 
 import json
@@ -67,8 +68,13 @@ def tested_edge(prior: float) -> dict | None:
         return None
     lo, hi = _interval(b)
     edge = "up" if lo > 0.5 and b["predicted"] > 0.5 else "down" if hi < 0.5 and b["predicted"] < 0.5 else "none"
-    return {"edge": edge, "band": [b["lo"], b["hi"]], "n": b["n"], "observed": b["observed"],
-            "interval": [round(lo, 3), round(hi, 3)]}
+    return {
+        "edge": edge,
+        "band": [b["lo"], b["hi"]],
+        "n": b["n"],
+        "observed": b["observed"],
+        "interval": [round(lo, 3), round(hi, 3)],
+    }
 
 
 def probability_range(p: float) -> dict | None:
@@ -77,11 +83,16 @@ def probability_range(p: float) -> dict | None:
         return None
     lo, hi = _interval(b)
     half = (hi - lo) / 2 + abs(b["observed"] - b["predicted"])
-    return {"low": round(max(p - half, 0.02), 3), "high": round(min(p + half, 0.98), 3),
-            "based_on": b["n"],
-            "how": (f"In the held-out backtest, {b['n']:,} forecasts between {b['lo']:.0%} and {b['hi']:.0%} came true "
-                    f"{b['observed']:.0%} of the time (95% interval {lo:.0%}–{hi:.0%}, counting overlapping 4-week windows once); the range adds "
-                    "that uncertainty and the band's calibration error around this forecast.")}
+    return {
+        "low": round(max(p - half, 0.02), 3),
+        "high": round(min(p + half, 0.98), 3),
+        "based_on": b["n"],
+        "how": (
+            f"In the held-out backtest, {b['n']:,} forecasts between {b['lo']:.0%} and {b['hi']:.0%} came true "
+            f"{b['observed']:.0%} of the time (95% interval {lo:.0%}–{hi:.0%}, counting overlapping 4-week windows once); the range adds "
+            "that uncertainty and the band's calibration error around this forecast."
+        ),
+    }
 
 
 def scenarios(p: float, tracking_error: float | None, capital: float = 100_000) -> dict | None:
@@ -90,11 +101,19 @@ def scenarios(p: float, tracking_error: float | None, capital: float = 100_000) 
         return None
     sd = tracking_error * math.sqrt(HORIZON_DAYS / 252)
     mu = sd * NormalDist().inv_cdf(min(max(p, 0.01), 0.99))
-    cases = [("Bear case", "1 in 10 chance of worse", mu - Z90 * sd),
-             ("Base case", "middle outcome", mu),
-             ("Bull case", "1 in 10 chance of better", mu + Z90 * sd)]
-    return {"horizon": "4 weeks", "vs": "NIFTY 50",
-            "cases": [{"name": n, "odds": o, "excess_return": round(r, 4), "on_1_lakh": round(r * capital)}
-                      for n, o, r in cases],
-            "assumption": (f"Return vs NIFTY modelled as normal with this stock's recent tracking error "
-                           f"({tracking_error:.0%} a year). Real returns have fatter tails, so extremes are likelier than shown.")}
+    cases = [
+        ("Bear case", "1 in 10 chance of worse", mu - Z90 * sd),
+        ("Base case", "middle outcome", mu),
+        ("Bull case", "1 in 10 chance of better", mu + Z90 * sd),
+    ]
+    return {
+        "horizon": "4 weeks",
+        "vs": "NIFTY 50",
+        "cases": [
+            {"name": n, "odds": o, "excess_return": round(r, 4), "on_1_lakh": round(r * capital)} for n, o, r in cases
+        ],
+        "assumption": (
+            f"Return vs NIFTY modelled as normal with this stock's recent tracking error "
+            f"({tracking_error:.0%} a year). Real returns have fatter tails, so extremes are likelier than shown."
+        ),
+    }

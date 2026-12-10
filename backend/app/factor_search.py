@@ -16,6 +16,7 @@ Also reported on TEST: the live rule Satya now uses ("bet only where the prior's
 
 Run from backend/:  python -m app.factor_search      (writes app/factor_search.json)
 """
+
 # pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportCallIssue=false, reportOperatorIssue=false, reportGeneralTypeIssues=false
 # (offline research script, like backtest.py: pandas unions pyright cannot narrow; checked by its own output)
 from __future__ import annotations
@@ -46,18 +47,31 @@ def panel(px: pd.DataFrame) -> pd.DataFrame:
     days = index.index
     for end in range(WINDOW, len(days) - HORIZON, STEP):
         day, fut, wk = days[end - 1], days[end - 1 + HORIZON], days[end - 1 + STEP]
-        ih = index.iloc[end - WINDOW:end]
+        ih = index.iloc[end - WINDOW : end]
         i1, i3, i6 = (ih.iloc[-1] / ih.iloc[k] - 1 for k in (-22, -63, 0))
         for t in UNIVERSE:
-            c = px[t].iloc[end - WINDOW:end].dropna() if t in px else pd.Series(dtype=float)
+            c = px[t].iloc[end - WINDOW : end].dropna() if t in px else pd.Series(dtype=float)
             if len(c) < WINDOW or c.index[-1] != day or pd.isna(px[t].loc[fut]):
                 continue
             s = data._price_stats(c.to_frame("Close"), ih.to_frame("Close"))
             prior, _ = agents.quant_prior(s, "Unknown", [])
-            rows.append({"ticker": t, "date": day, "prior": prior, "rel1m": s["r1m"] - i1, "rel3m": s["r3m"] - i3,
-                         "rel6m": s["r6m"] - i6, "vol": s["vol"], "beta": s["beta"], "prox_hi": s["last"] / s["hi"] - 1,
-                         "mdd": s["mdd"], "beat": float(px[t].loc[fut] / px[t].loc[day] > index.loc[fut] / index.loc[day]),
-                         "r_week": px[t].loc[wk] / px[t].loc[day] - 1, "i_week": index.loc[wk] / index.loc[day] - 1})
+            rows.append(
+                {
+                    "ticker": t,
+                    "date": day,
+                    "prior": prior,
+                    "rel1m": s["r1m"] - i1,
+                    "rel3m": s["r3m"] - i3,
+                    "rel6m": s["r6m"] - i6,
+                    "vol": s["vol"],
+                    "beta": s["beta"],
+                    "prox_hi": s["last"] / s["hi"] - 1,
+                    "mdd": s["mdd"],
+                    "beat": float(px[t].loc[fut] / px[t].loc[day] > index.loc[fut] / index.loc[day]),
+                    "r_week": px[t].loc[wk] / px[t].loc[day] - 1,
+                    "i_week": index.loc[wk] / index.loc[day] - 1,
+                }
+            )
     return pd.DataFrame(rows).dropna(subset=["beta"])
 
 
@@ -114,31 +128,48 @@ def _gated_strategy(test: pd.DataFrame) -> dict:
         w = pd.Series(1 / len(picks), index=picks["ticker"]) if len(picks) else pd.Series(dtype=float)
         turnover = float(w.sub(prev, fill_value=0).abs().sum())
         prev = w
-        weeks.append({"strategy": (picks["r_week"].mean() if len(picks) else 0.0) - COST * turnover,
-                      "universe": g["r_week"].mean(), "nifty": g["i_week"].iloc[0], "held": len(picks)})
+        weeks.append(
+            {
+                "strategy": (picks["r_week"].mean() if len(picks) else 0.0) - COST * turnover,
+                "universe": g["r_week"].mean(),
+                "nifty": g["i_week"].iloc[0],
+                "held": len(picks),
+            }
+        )
     wk = pd.DataFrame(weeks)
     inv = wk[wk["held"] > 0]
     excess = (inv["strategy"] - inv["universe"]).to_numpy()
     rng = np.random.default_rng(3)
     lo, hi = np.percentile([rng.choice(excess, len(excess)).mean() for _ in range(4000)], [2.5, 97.5])
-    return {"rule": f"each week hold, equally weighted, the names whose prior is >= {EDGE_BAND:.2f}, else cash; "
-                    f"{COST:.1%} cost per unit of turnover",
-            "weeks": len(wk), "share_invested": round(len(inv) / len(wk), 3),
-            "avg_names_when_invested": round(float(inv["held"].mean()), 1),
-            "total_return": {k: round(float((1 + wk[k]).prod() - 1), 3) for k in ("strategy", "universe", "nifty")},
-            "weekly_excess_vs_universe_when_invested": round(float(excess.mean()), 5),
-            "weekly_excess_95ci": [round(float(lo), 5), round(float(hi), 5)],
-            "verdict": ("Ahead of both, but holding about 3 names makes it noisy: the interval on the weekly excess "
-                        "includes zero, so this is not proof of skill.")}
+    return {
+        "rule": f"each week hold, equally weighted, the names whose prior is >= {EDGE_BAND:.2f}, else cash; "
+        f"{COST:.1%} cost per unit of turnover",
+        "weeks": len(wk),
+        "share_invested": round(len(inv) / len(wk), 3),
+        "avg_names_when_invested": round(float(inv["held"].mean()), 1),
+        "total_return": {k: round(float((1 + wk[k]).prod() - 1), 3) for k in ("strategy", "universe", "nifty")},
+        "weekly_excess_vs_universe_when_invested": round(float(excess.mean()), 5),
+        "weekly_excess_95ci": [round(float(lo), 5), round(float(hi), 5)],
+        "verdict": (
+            "Ahead of both, but holding about 3 names makes it noisy: the interval on the weekly excess "
+            "includes zero, so this is not proof of skill."
+        ),
+    }
 
 
 def run(df: pd.DataFrame) -> dict:
     dates = np.sort(df["date"].unique())
     cut = dates[len(dates) // 2]
     train, test = df[df["date"] < cut], df[df["date"] >= cut].copy()
-    ranked = sorted(((_cv(train, list(f), lam), list(f), lam)
-                     for k in (1, 2, 3) for f in itertools.combinations(FACTORS, k) for lam in RIDGE),
-                    key=lambda r: -r[0])
+    ranked = sorted(
+        (
+            (_cv(train, list(f), lam), list(f), lam)
+            for k in (1, 2, 3)
+            for f in itertools.combinations(FACTORS, k)
+            for lam in RIDGE
+        ),
+        key=lambda r: -r[0],
+    )
     gain, feats, lam = ranked[0]
     Xtr, Xte = _prep(train, test, feats)
     test["winner"] = _predict(_fit(Xtr, train["beat"].to_numpy(), lam), Xte)
@@ -146,6 +177,7 @@ def run(df: pd.DataFrame) -> dict:
 
     def vs_base(col: str) -> Callable[[pd.DataFrame], float]:
         return lambda s: _brier(s["base"], s["beat"]) - _brier(s[col], s["beat"])
+
     return {
         "question": "P(stock beats NIFTY 50 over the next 20 trading days), from 6 months of prices",
         "train": [str(train["date"].min().date()), str(train["date"].max().date())],
@@ -154,20 +186,30 @@ def run(df: pd.DataFrame) -> dict:
         "base_rate": {"train": round(float(train["beat"].mean()), 3), "test": round(float(test["beat"].mean()), 3)},
         "candidates": len(ranked),
         "cv_winner": {"factors": feats, "ridge": lam, "cv_brier_gain": round(gain, 5)},
-        "test_brier": {"base_rate": round(_brier(test["base"], test["beat"]), 5),
-                       "always_50": round(_brier(np.full(len(test), 0.5), test["beat"]), 5),
-                       "live_prior": round(_brier(test["prior"], test["beat"]), 5),
-                       "cv_winner": round(_brier(test["winner"], test["beat"]), 5)},
-        "test_gain_vs_base_rate_95ci": {"live_prior": _block_ci(test, vs_base("prior")),
-                                        "cv_winner": _block_ci(test, vs_base("winner"))},
-        "edge_band_test": {"n": int((test["prior"] >= EDGE_BAND).sum()),
-                           "beat_rate": round(float(test.loc[test["prior"] >= EDGE_BAND, "beat"].mean()), 3)},
-        "edge_band_by_year": {str(y): {"n": len(g), "beat_rate": round(float(g["beat"].mean()), 3)}
-                              for y, g in df[df["prior"] >= EDGE_BAND].groupby(df["date"].dt.year)},
+        "test_brier": {
+            "base_rate": round(_brier(test["base"], test["beat"]), 5),
+            "always_50": round(_brier(np.full(len(test), 0.5), test["beat"]), 5),
+            "live_prior": round(_brier(test["prior"], test["beat"]), 5),
+            "cv_winner": round(_brier(test["winner"], test["beat"]), 5),
+        },
+        "test_gain_vs_base_rate_95ci": {
+            "live_prior": _block_ci(test, vs_base("prior")),
+            "cv_winner": _block_ci(test, vs_base("winner")),
+        },
+        "edge_band_test": {
+            "n": int((test["prior"] >= EDGE_BAND).sum()),
+            "beat_rate": round(float(test.loc[test["prior"] >= EDGE_BAND, "beat"].mean()), 3),
+        },
+        "edge_band_by_year": {
+            str(y): {"n": len(g), "beat_rate": round(float(g["beat"].mean()), 3)}
+            for y, g in df[df["prior"] >= EDGE_BAND].groupby(df["date"].dt.year)
+        },
         "gated_strategy_test": _gated_strategy(test),
-        "conclusion": ("The model that won inside TRAIN lost to the base rate on TEST: its edge was a 2021-23 regime, "
-                       "and the base rate itself moved (stocks beat NIFTY 54% of the time in TRAIN, 50% in TEST). "
-                       "Satya keeps the simple prior, and bets only in the one band whose record holds on unseen dates."),
+        "conclusion": (
+            "The model that won inside TRAIN lost to the base rate on TEST: its edge was a 2021-23 regime, "
+            "and the base rate itself moved (stocks beat NIFTY 54% of the time in TRAIN, 50% in TEST). "
+            "Satya keeps the simple prior, and bets only in the one band whose record holds on unseen dates."
+        ),
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
