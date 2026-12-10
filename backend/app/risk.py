@@ -27,54 +27,58 @@ def rate_sensitivity(sector: str) -> float:
     return RATE_HIKE_SENSITIVITY.get(sector, -0.025)
 
 
-def build(analyses: dict[str, dict]) -> dict:
-    """analyses: ticker -> {'prob', 'direction', 'sector', 'vol', 'beta', 'returns' (pd.Series), 'price'}"""
-    rows = []
-    for t, a in analyses.items():
-        edge = a["prob"] - 0.5
-        rows.append({**a, "ticker": t, "eligible": a["prob"] >= LIMITS["min_prob"] and a["direction"] == "outperform",
-                     "raw": max(edge, 0) / max(a["vol"], 0.05)})
-    elig = [r for r in rows if r["eligible"]]
-    total_raw = sum(r["raw"] for r in elig) or 1
-    notes = []
+def _size(rows: list[dict], notes: list[str]) -> None:
+    """Weight eligible names by edge / volatility, capped per position."""
+    total_raw = sum(r["raw"] for r in rows if r["eligible"]) or 1
     for r in rows:
-        w = 0.0
-        if r["eligible"]:
-            w = min(r["raw"] / total_raw, LIMITS["max_position"])
-            if r["raw"] / total_raw > LIMITS["max_position"]:
-                notes.append(f"{r['ticker']}: capped at the {LIMITS['max_position']:.0%} position limit")
-        r["weight"] = w
+        share = r["raw"] / total_raw if r["eligible"] else 0.0
+        r["weight"] = min(share, LIMITS["max_position"])
+        if share > LIMITS["max_position"]:
+            notes.append(f"{r['ticker']}: capped at the {LIMITS['max_position']:.0%} position limit")
         if not r["eligible"]:
             r["why_not"] = (f"probability {r['prob']:.0%} is below the {LIMITS['min_prob']:.0%} entry bar"
                             if r["prob"] < LIMITS["min_prob"] else f"forecast is {r['direction']}")
 
-    # Sector cap
-    sectors = {}
+
+def _cap_sectors(rows: list[dict], notes: list[str]) -> dict[str, list[dict]]:
+    sectors: dict[str, list[dict]] = {}
     for r in rows:
         sectors.setdefault(r["sector"], []).append(r)
     for s, rs in sectors.items():
         tot = sum(r["weight"] for r in rs)
         if tot > LIMITS["max_sector"]:
-            scale = LIMITS["max_sector"] / tot
             for r in rs:
-                r["weight"] *= scale
+                r["weight"] *= LIMITS["max_sector"] / tot
             notes.append(f"{s}: scaled down to the {LIMITS['max_sector']:.0%} sector limit")
+    return sectors
 
-    # Drawdown budget via historical simulation of current weights
+
+def _cap_drawdown(rows: list[dict], notes: list[str]) -> float:
+    """Historical simulation of current weights; scale exposure down if the drawdown budget is breached."""
     held = [r for r in rows if r["weight"] > 0]
-    hist_dd = 0.0
-    if held:
-        df = pd.concat({r["ticker"]: r["returns"] for r in held}, axis=1).fillna(0)
-        w = np.array([r["weight"] for r in held])
-        port = (df.values @ w)
-        curve = np.cumprod(1 + port)
-        hist_dd = float((curve / np.maximum.accumulate(curve) - 1).min())
-        if hist_dd < -LIMITS["max_drawdown"]:
-            scale = LIMITS["max_drawdown"] / abs(hist_dd)
-            for r in held:
-                r["weight"] *= scale
-            notes.append(f"Exposure scaled by {scale:.2f} to keep historical drawdown within {LIMITS['max_drawdown']:.0%}")
-            hist_dd *= scale
+    if not held:
+        return 0.0
+    df = pd.concat({r["ticker"]: r["returns"] for r in held}, axis=1).fillna(0)
+    curve = np.cumprod(1 + df.values @ np.array([r["weight"] for r in held]))
+    dd = float((curve / np.maximum.accumulate(curve) - 1).min())
+    if dd < -LIMITS["max_drawdown"]:
+        scale = LIMITS["max_drawdown"] / abs(dd)
+        for r in held:
+            r["weight"] *= scale
+        notes.append(f"Exposure scaled by {scale:.2f} to keep historical drawdown within {LIMITS['max_drawdown']:.0%}")
+        dd *= scale
+    return dd
+
+
+def build(analyses: dict[str, dict]) -> dict:
+    """analyses: ticker -> {'prob', 'direction', 'sector', 'vol', 'beta', 'returns' (pd.Series), 'price'}"""
+    rows = [{**a, "ticker": t,
+             "eligible": a["prob"] >= LIMITS["min_prob"] and a["direction"] == "outperform",
+             "raw": max(a["prob"] - 0.5, 0) / max(a["vol"], 0.05)} for t, a in analyses.items()]
+    notes: list[str] = []
+    _size(rows, notes)
+    sectors = _cap_sectors(rows, notes)
+    hist_dd = _cap_drawdown(rows, notes)
 
     invested = sum(r["weight"] for r in rows)
     positions = []

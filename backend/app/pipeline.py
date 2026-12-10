@@ -1,0 +1,179 @@
+"""One analysis run, as a sequence of small steps.
+
+research -> screen -> debate -> verify -> judge (+ consistency check) -> explain -> record
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from . import agents, citations, data, gatekeeper, llm, state
+
+
+class AnalysisError(Exception):
+    """Raised when market data for a ticker cannot be fetched."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+@dataclass
+class Run:
+    """Everything one analysis produces as it moves through the pipeline."""
+    ticker: str
+    online: bool
+    meter: llm.CostMeter = field(default_factory=llm.CostMeter)
+    guard_log: list[str] = field(default_factory=list)
+    started: float = field(default_factory=time.time)
+
+
+def _feed_evidence(ticker: str) -> list[dict]:
+    """Judge/user feed items for this ticker or the whole market, as evidence chunks."""
+    return [{
+        "id": f["id"], "kind": "feed", "source": f["source"] or "User submission", "url": f["url"],
+        "tier": data.tier_for(f["source"], f["url"]), "published": f["added_at"],
+        "text": (f["title"].rstrip(".") + ". " + f["body"]).strip(), "origin": "user",
+    } for f in state.FEED if f["ticker"] in ("MARKET", "", ticker)]
+
+
+def _screen(run: Run, meta: dict, evidence: list[dict]) -> tuple[list[dict], list[dict]]:
+    aliases = gatekeeper.company_aliases(meta["name"], run.ticker)
+    scores = (gatekeeper.guard_scores(evidence, lambda t: llm.prompt_guard_score(t, run.meter))
+              if run.online else {})
+    out = gatekeeper.screen(evidence, aliases, online=True, scores=scores)
+    return out["accepted"], out["rejected"]
+
+
+def _fingerprint(accepted: list[dict]) -> str:
+    return hashlib.sha256(json.dumps(sorted((e["id"], e["text"]) for e in accepted)).encode()).hexdigest()
+
+
+def _new_user_items(items: list[dict], prev: dict | None) -> list[dict]:
+    if not prev:
+        return []
+    seen = set(prev["evidence_ids"])
+    return [e for e in items if e["origin"] == "user" and e["id"] not in seen]
+
+
+def _as_probability(value) -> float | None:
+    try:
+        p = float(value)
+    except (TypeError, ValueError):
+        return None
+    return p / 100 if p > 1 else p
+
+
+def consistency_check(judgement: dict, previous: dict | None, prior: float, prev_prior: float | None) -> str | None:
+    """Reject a judge update that moves against the rule-based effect of the new evidence.
+
+    Mutates `judgement` (restores the previous probability) and returns an explanation, or None.
+    """
+    if not previous or prev_prior is None:
+        return None
+    new_llm = _as_probability(judgement.get("llm_probability"))
+    d_prior = prior - prev_prior
+    if new_llm is None or abs(d_prior) <= 0.004:
+        return None
+    d_llm = new_llm - previous["llm_probability"]
+    if d_llm * d_prior >= 0:
+        return None
+    judgement["llm_probability"] = previous["llm_probability"]
+    return (f"Judge moved {d_llm * 100:+.1f} pp, opposite to the rule-based effect of the new evidence "
+            f"({d_prior * 100:+.1f} pp), so the judge's update was rejected and its previous view kept.")
+
+
+def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc):
+    """Run (or reuse) the debate and the judge. Returns (debate, verified, dropped, judgement, reused, consistency)."""
+    fp = _fingerprint(accepted)
+    cached = state.DEBATE_CACHE.get(run.ticker)
+    reused = bool(run.online and cached and cached["fp"] == fp)
+    debate_out = cached["debate"] if reused else agents.debate(meta, accepted, run.meter, run.online)
+    verified, dropped = agents.verify_all(debate_out, by_id)
+    if reused:
+        return debate_out, verified, dropped, cached["judge"], True, None
+
+    previous = prev.get("judge") if prev and new_acc and run.online else None
+    judgement = agents.judge(meta, accepted, verified, prior, comps, run.meter, run.online,
+                             previous=previous, new_evidence=new_acc)
+    consistency = consistency_check(judgement, previous, prior, prev.get("prior") if prev else None)
+    healthy = not any(d.get("error") for d in debate_out.values()) and "unavailable" not in judgement.get("thesis", "")
+    if run.online and healthy:
+        state.DEBATE_CACHE[run.ticker] = {"fp": fp, "debate": debate_out, "judge": judgement}
+    return debate_out, verified, dropped, judgement, False, consistency
+
+
+def _forecast(ticker: str, judgement: dict, prior: float, comps: list) -> dict:
+    p, llm_p, direction = agents.finalize_probability(judgement.get("llm_probability"), prior)
+    return {"direction": direction, "probability": p, "horizon": "4 weeks", "benchmark": "NIFTY 50",
+            "statement": f"{p:.0%} probability that {ticker} beats the NIFTY 50 over the next 4 weeks",
+            "llm_probability": llm_p, "statistical_prior": prior, "prior_components": comps,
+            "blend": "final = 50% judge + 50% statistical prior, clamped to 20-80%"}
+
+
+def run_analysis(ticker: str) -> dict:
+    try:
+        res = data.research(ticker)
+    except Exception as e:  # yfinance raises many types; surface one clean error
+        raise AnalysisError(f"Could not fetch market data for {ticker}: {e}") from e
+    meta, stats = res["meta"], res["stats"]
+    run = Run(ticker=meta["ticker"], online=llm.available())
+    evidence = [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker)
+
+    accepted, rejected = _screen(run, meta, evidence)
+    by_id = {e["id"]: e for e in accepted}
+    prior, comps = agents.quant_prior(stats, meta["sector"], accepted)
+
+    history = state.RUNS.setdefault(run.ticker, [])
+    prev = history[-1] if history else None
+    new_acc, new_rej = _new_user_items(accepted, prev), _new_user_items(rejected, prev)
+
+    debate_out, verified, dropped, judgement, reused, consistency = _debate_and_judge(
+        run, meta, accepted, by_id, prior, comps, prev, new_acc)
+    drivers, d_drop = citations.verify(judgement.get("key_drivers", []), by_id)
+    dropped += [{**b, "agent": "judge"} for b in d_drop]
+    forecast = _forecast(run.ticker, judgement, prior, comps)
+
+    change = agents.change_explanation(prev["forecast"] if prev else None, forecast, new_acc, new_rej,
+                                       run.meter, run.online)
+    if change and consistency:
+        change += " Consistency check: " + consistency
+    thesis = agents.guard(judgement.get("thesis", ""), run.guard_log)
+    explanation = agents.explain(meta, forecast, thesis, rejected, change, run.meter, run.online, run.guard_log)
+
+    claims_total = sum(len(v) for v in verified.values()) + len(drivers) + len(dropped)
+    result = {
+        "ticker": run.ticker, "meta": meta, "run_at": _now(), "run_number": len(history) + 1,
+        "mode": "groq" if run.online else "offline (set GROQ_API_KEY for LLM agents)",
+        "models": {"debaters": llm.ROLE_MODELS, "judge": judgement.get("_model") or llm.BIG_MODEL,
+                   "explainer": llm.SMALL_MODEL, "injection_classifier": llm.GUARD_MODEL} if run.online else None,
+        "price": {k: stats[k] for k in ("last", "last_date", "r1m", "r3m", "r6m", "vol", "mdd", "beta", "idx_r3m")},
+        "series": stats["series"],
+        "forecast": forecast,
+        "thesis": thesis,
+        "key_drivers": drivers,
+        "what_would_change_my_mind": judgement.get("what_would_change_my_mind", []),
+        "confidence_note": judgement.get("confidence_note"),
+        "consistency_check": consistency,
+        "debate": {r: {"arguments": verified[r], "strongest_point": debate_out[r].get("strongest_point"),
+                       "model": debate_out[r].get("model"), "error": debate_out[r].get("error")} for r in verified},
+        "citations": {"claims_checked": claims_total, "verified": claims_total - len(dropped),
+                      "dropped_as_hallucination": dropped},
+        "evidence": accepted,
+        "rejected": rejected,
+        "change": change,
+        "explanation": explanation,
+        "guardrails": {"rewrites": run.guard_log, "disclaimer": agents.DISCLAIMER},
+        "cost": {**run.meter.as_dict(), "total_seconds": round(time.time() - run.started, 2), "reused_debate": reused},
+        "disclaimer": agents.DISCLAIMER,
+    }
+    history.append({"forecast": forecast, "evidence_ids": [e["id"] for e in evidence], "run_at": result["run_at"],
+                    "prior": prior, "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis}})
+    del history[:-state.MAX_HISTORY_PER_TICKER]
+    state.PORTFOLIO_INPUTS[run.ticker] = {"prob": forecast["probability"], "direction": forecast["direction"],
+                                          "sector": meta["sector"], "vol": stats["vol"], "beta": stats["beta"],
+                                          "returns": res["returns"], "price": stats["last"]}
+    return result

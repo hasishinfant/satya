@@ -41,6 +41,7 @@ The **News feed** panel lets judges add any headline or text, or upload a PDF/TX
 React (Vite) UI ──► FastAPI
                      ├─ data.py         Researcher: yfinance + Google News RSS → evidence chunks
                      ├─ gatekeeper.py   sanitise · injection quarantine · hype · corroboration · coordination
+                     ├─ pipeline.py     one analysis run, as small steps (screen → debate → judge → explain)
                      ├─ agents.py       Bull / Bear / Skeptic → Judge → Explainer (Groq), statistical prior, guardrails
                      ├─ citations.py    quote-in-source verification
                      └─ risk.py         paper portfolio, limits, stress tests
@@ -51,6 +52,27 @@ React (Vite) UI ──► FastAPI
 **Consistent updates:** on a re-run with new evidence, the Judge starts from its previous forecast and may move only because of the new items. A code-level consistency check rejects any update that moves against the rule-based sector sensitivity (for example, raising a bank's odds after a rate hike).
 
 **Offline mode:** without `GROQ_API_KEY` the full pipeline still runs. Debaters pick verbatim evidence deterministically and the forecast uses the statistical prior, so the demo never breaks.
+
+## Security
+
+- **No path traversal:** static files are resolved and must sit inside `backend/static`; secrets and source files are never served (covered by tests).
+- **Safe links only:** feed URLs must be `http(s)`. The UI also re-checks links before rendering them, so `javascript:` and `data:` links are impossible.
+- **Rate limits:** 6 analyses and 30 writes per client per minute. This protects the shared LLM quota during live judging.
+- **Input limits:** tickers are validated by regex, text fields have length caps, the feed holds at most 200 items, uploads are size-checked while streaming (5 MB max), and only PDF/TXT/HTML/MD are accepted.
+- **Headers:** strict Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, Referrer-Policy and Permissions-Policy. CORS is off by default.
+- **Optional `ADMIN_TOKEN`:** when set, clearing the shared feed requires the token (compared in constant time).
+- **Secrets:** the Groq key is read from the environment or a git-ignored `.env`; it is never in the repo.
+- **Untrusted XML:** RSS is parsed with `defusedxml`.
+
+## Quality
+
+- `ruff` lint (pyflakes, bugbear, bandit security rules, complexity ≤ 12) passes with zero findings.
+- **33 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation verification, risk limits, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
+- GitHub Actions CI runs the lint, tests and frontend build on every push.
+
+## Accessibility
+
+Labelled form controls, a skip link, visible keyboard focus and a screen-reader meter for the forecast gauge. The Hindi text is tagged `lang="hi"`, results are announced through a live region, emoji are hidden from screen readers, tables have captions and header scopes, reduced-motion preferences are respected, and muted text meets contrast guidelines.
 
 ## Run locally
 
@@ -67,7 +89,7 @@ cd frontend && npm install && npm run dev
 npm run build
 ```
 
-Tests (offline, no network): `cd backend && PYTHONPATH=. .venv/bin/pytest -q`
+Tests (offline, no network or key needed): `pip install pytest && pytest -q` from the repo root.
 
 ## Deploy
 

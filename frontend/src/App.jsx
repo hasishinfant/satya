@@ -4,11 +4,13 @@ const API = import.meta.env.VITE_API_URL || ''
 const pct = (x, d = 0) => (x == null ? '–' : `${(x * 100).toFixed(d)}%`)
 const signed = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`
 const inr = (x) => '₹' + Math.round(x).toLocaleString('en-IN')
+// Defence in depth: the API already rejects non-http(s) URLs, but never render anything else as a link.
+const safeHref = (u) => { try { const p = new URL(u); return ['http:', 'https:'].includes(p.protocol) ? p.href : null } catch { return null } }
 
 async function api(path, opts = {}) {
   const r = await fetch(API + path, {
-    headers: opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {},
     ...opts,
+    headers: { ...(opts.body && !(opts.body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
   })
   const j = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(j.detail || `Request failed (${r.status})`)
@@ -28,7 +30,8 @@ function Spark({ series }) {
   const pts = series.map((v, i) => `${(i / (series.length - 1)) * w},${h - ((v - min) / (max - min || 1)) * h}`).join(' ')
   const up = series[series.length - 1] >= series[0]
   return (
-    <svg width={w} height={h} className="spark" aria-label="6-month price chart">
+    <svg width={w} height={h} className="spark" role="img"
+      aria-label={`Price chart: ${up ? 'up' : 'down'} from ₹${series[0]} to ₹${series[series.length - 1]} over the period`}>
       <polyline points={pts} fill="none" stroke={up ? 'var(--green)' : 'var(--red)'} strokeWidth="1.6" />
     </svg>
   )
@@ -37,18 +40,19 @@ function Spark({ series }) {
 function Gauge({ p }) {
   return (
     <div className="gauge">
-      <div className="gauge-track">
+      <div className="gauge-track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p * 100)}
+        aria-label={`Probability of beating the NIFTY 50: ${pct(p)}`}>
         <div className="gauge-mid" />
         <div className="gauge-fill" style={{ width: pct(p) }} />
         <div className="gauge-dot" style={{ left: pct(p) }} />
       </div>
-      <div className="gauge-labels"><span>Lags NIFTY</span><span>50/50</span><span>Beats NIFTY</span></div>
+      <div className="gauge-labels" aria-hidden="true"><span>Lags NIFTY</span><span>50/50</span><span>Beats NIFTY</span></div>
     </div>
   )
 }
 
 function Cite({ id, onOpen }) {
-  return <button className="cite" onClick={() => onOpen(id)} title="Open source passage">{id}</button>
+  return <button type="button" className="cite" onClick={() => onOpen(id)} aria-label={`Show source passage ${id}`}>{id}</button>
 }
 
 function Claim({ c, onOpen }) {
@@ -79,14 +83,16 @@ function Explainer({ ex }) {
       <div className="card-head">
         <h3>In plain words</h3>
         <div className="row gap">
-          <div className="tabs">
-            <button className={lang === 'en' ? 'on' : ''} onClick={() => setLang('en')}>English</button>
-            <button className={lang === 'hi' ? 'on' : ''} onClick={() => setLang('hi')}>हिंदी</button>
+          <div className="tabs" role="group" aria-label="Language">
+            <button type="button" aria-pressed={lang === 'en'} className={lang === 'en' ? 'on' : ''} onClick={() => setLang('en')}>English</button>
+            <button type="button" aria-pressed={lang === 'hi'} className={lang === 'hi' ? 'on' : ''} onClick={() => setLang('hi')} lang="hi">हिंदी</button>
           </div>
-          <button className="ghost" onClick={speak}>{speaking ? '■ Stop' : '🔊 Listen'}</button>
+          <button type="button" className="ghost" aria-pressed={speaking} onClick={speak}>
+            <span aria-hidden="true">{speaking ? '■ ' : '🔊 '}</span>{speaking ? 'Stop reading' : 'Listen'}
+          </button>
         </div>
       </div>
-      <p className="lead">{text}</p>
+      <p className="lead" lang={lang === 'hi' ? 'hi' : 'en'} aria-live="polite">{text}</p>
       {ex.jargon?.length > 0 && (
         <dl className="jargon">
           {ex.jargon.map((j) => (<div key={j.term}><dt>{j.term}</dt><dd>{j.meaning}</dd></div>))}
@@ -115,6 +121,16 @@ function FeedPanel({ ticker, onChange, feed }) {
     add({ title: f.title, body: f.body, source: f.source, url: f.url, ticker: f.scope === 'market' ? 'MARKET' : ticker })
     setF({ ...f, title: '', body: '', url: '' })
   }
+  const clear = async () => {
+    setErr('')
+    try { await api('/api/feed', { method: 'DELETE' }) }
+    catch (e) {
+      const token = window.prompt('Admin token needed to clear the shared feed:')
+      if (!token) return setErr(e.message)
+      try { await api('/api/feed', { method: 'DELETE', headers: { 'X-Admin-Token': token } }) } catch (e2) { return setErr(e2.message) }
+    }
+    onChange()
+  }
   const upload = async (e) => {
     const file = e.target.files[0]
     if (!file) return
@@ -128,39 +144,46 @@ function FeedPanel({ ticker, onChange, feed }) {
     <section className="card feed">
       <h3>News feed <span className="muted small">judges: add anything, then re-run</span></h3>
       <form onSubmit={submit} className="stack">
-        <input placeholder="Headline" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
-        <textarea rows={3} placeholder="Body / article text (optional)" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
+        <label className="sr-only" htmlFor="feed-title">Headline</label>
+        <input id="feed-title" required maxLength={300} placeholder="Headline" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
+        <label className="sr-only" htmlFor="feed-body">Article text</label>
+        <textarea id="feed-body" rows={3} maxLength={8000} placeholder="Body / article text (optional)" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
         <div className="row gap">
-          <input placeholder="Source (e.g. RBI, Reuters, Twitter)" value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} />
-          <input placeholder="URL (optional)" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />
+          <label className="sr-only" htmlFor="feed-source">Source</label>
+          <input id="feed-source" maxLength={120} placeholder="Source (e.g. RBI, Reuters, Twitter)" value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} />
+          <label className="sr-only" htmlFor="feed-url">Source URL</label>
+          <input id="feed-url" type="url" maxLength={500} placeholder="https://… (optional)" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} />
         </div>
         <div className="row gap between">
-          <div className="tabs">
-            <button type="button" className={f.scope === 'stock' ? 'on' : ''} onClick={() => setF({ ...f, scope: 'stock' })}>{ticker || 'This stock'}</button>
-            <button type="button" className={f.scope === 'market' ? 'on' : ''} onClick={() => setF({ ...f, scope: 'market' })}>Whole market</button>
+          <div className="tabs" role="group" aria-label="Applies to">
+            <button type="button" aria-pressed={f.scope === 'stock'} className={f.scope === 'stock' ? 'on' : ''} onClick={() => setF({ ...f, scope: 'stock' })}>{ticker || 'This stock'}</button>
+            <button type="button" aria-pressed={f.scope === 'market'} className={f.scope === 'market' ? 'on' : ''} onClick={() => setF({ ...f, scope: 'market' })}>Whole market</button>
           </div>
           <div className="row gap">
-            <label className="ghost file">📄 Upload<input ref={fileRef} type="file" accept=".pdf,.txt,.html,.htm,.md" onChange={upload} hidden /></label>
+            <button type="button" className="ghost" onClick={() => fileRef.current.click()} disabled={busy}>
+              <span aria-hidden="true">📄 </span>Upload document
+            </button>
+            <input ref={fileRef} type="file" accept=".pdf,.txt,.html,.htm,.md" onChange={upload} hidden aria-hidden="true" tabIndex={-1} />
             <button disabled={busy}>Add to feed</button>
           </div>
         </div>
       </form>
-      {err && <div className="err">{err}</div>}
-      <div className="samples">
-        <span className="muted small">Market Shock test items:</span>
+      {err && <div className="err" role="alert">{err}</div>}
+      <div className="samples" role="group" aria-labelledby="shock-label">
+        <span id="shock-label" className="muted small">Market Shock test items:</span>
         {samples.map((s) => (
-          <button key={s.label} className="chip" disabled={busy}
+          <button type="button" key={s.label} className="chip" disabled={busy}
             onClick={() => add({ ...s, ticker: s.ticker || ticker })}>{s.label}</button>
         ))}
       </div>
       {feed.length > 0 && (
         <>
-          <ul className="feed-list">
+          <ul className="feed-list" aria-label="Items in the feed">
             {feed.slice().reverse().map((x) => (
               <li key={x.id}><b>{x.id}</b> {x.title} <span className="muted">· {x.source || 'no source'} · {x.ticker}</span></li>
             ))}
           </ul>
-          <button className="link" onClick={async () => { await api('/api/feed', { method: 'DELETE' }); onChange() }}>Clear feed</button>
+          <button type="button" className="link" onClick={clear}>Clear feed</button>
         </>
       )}
     </section>
@@ -177,7 +200,7 @@ function Rejected({ items }) {
           const s = STATUS[r.status] || { cls: 'amber', label: r.status, icon: '!' }
           return (
             <li key={r.id} className={s.cls}>
-              <div className="row between"><b>{s.icon} {s.label} · {r.id}</b><span className="muted small">{r.source} · tier {r.tier}</span></div>
+              <div className="row between"><b><span aria-hidden="true">{s.icon} </span>{s.label} · {r.id}</b><span className="muted small">{r.source} · tier {r.tier}</span></div>
               <div className="rej-text">{r.text.slice(0, 220)}{r.text.length > 220 ? '…' : ''}</div>
               <div className="why">{r.reason}</div>
               {r.corroboration && (
@@ -204,7 +227,8 @@ function Portfolio({ p }) {
         <div><span>Limits</span><b className="small">≤{pct(p.limits.max_position)} stock · ≤{pct(p.limits.max_sector)} sector · ≤{pct(p.limits.max_drawdown)} DD</b></div>
       </div>
       <table>
-        <thead><tr><th>Stock</th><th>Sector</th><th>P(beat)</th><th>Weight</th><th>Amount</th><th>Stop-loss</th><th>Note</th></tr></thead>
+        <caption className="sr-only">Paper portfolio positions</caption>
+        <thead><tr><th scope="col">Stock</th><th scope="col">Sector</th><th scope="col">P(beat)</th><th scope="col">Weight</th><th scope="col">Amount</th><th scope="col">Stop-loss</th><th scope="col">Note</th></tr></thead>
         <tbody>
           {p.positions.map((x) => (
             <tr key={x.ticker}>
@@ -218,13 +242,14 @@ function Portfolio({ p }) {
       {p.notes.length > 0 && <ul className="notes">{p.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
       <h4>Stress tests</h4>
       <table>
-        <thead><tr><th>Scenario</th><th>How</th><th>Impact</th><th></th></tr></thead>
+        <caption className="sr-only">Stress test results</caption>
+        <thead><tr><th scope="col">Scenario</th><th scope="col">How</th><th scope="col">Impact</th><th scope="col">Within limit?</th></tr></thead>
         <tbody>
           {p.stress_tests.map((s) => (
             <tr key={s.scenario}>
               <td>{s.scenario}</td><td className="muted small">{s.description}</td>
               <td className={s.portfolio_impact < 0 ? 'neg' : ''}>{signed(s.portfolio_impact)} ({inr(s.impact_inr)})</td>
-              <td>{s.within_budget ? '✅ within limit' : '❌ breach'}</td>
+              <td><span aria-hidden="true">{s.within_budget ? '✅ ' : '❌ '}</span>{s.within_budget ? 'Within limit' : 'Breach'}</td>
             </tr>
           ))}
         </tbody>
@@ -267,33 +292,40 @@ export default function App() {
 
   const open = (id) => {
     setOpenId(id)
-    setTimeout(() => document.getElementById('ev-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    setTimeout(() => {
+      const el = document.getElementById('ev-' + id)
+      el?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
+      el?.focus({ preventScroll: true })
+    }, 50)
   }
   const f = res?.forecast
 
   return (
     <div className="app">
+      <a className="skip" href="#results">Skip to results</a>
       <header>
-        <div className="brand"><span className="logo">〰</span> promptwaves <span className="muted">research desk</span></div>
+        <div className="brand"><span className="logo" aria-hidden="true">〰</span> promptwaves <span className="muted">research desk</span></div>
         <div className="row gap small">
           {health && <span className={'pill ' + (health.llm === 'groq' ? 'ok' : 'warn')}>{health.llm === 'groq' ? 'LLM agents: Groq' : 'Offline mode'}</span>}
           <span className="pill">Paper trading only</span>
         </div>
       </header>
-      <div className="disclaimer">⚠️ Educational research, not investment advice. Probabilities are not promises. No real trades are placed.</div>
+      <div className="disclaimer" role="note"><span aria-hidden="true">⚠️ </span>Educational research, not investment advice. Probabilities are not promises. No real trades are placed.</div>
 
       <main>
         <aside>
           <section className="card">
-            <h3>Analyse a stock</h3>
+            <h2 className="h3">Analyse a stock</h2>
             <form className="row gap" onSubmit={(e) => { e.preventDefault(); run() }}>
-              <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="NSE symbol e.g. TCS" />
+              <label className="sr-only" htmlFor="ticker">NSE stock symbol</label>
+              <input id="ticker" autoComplete="off" maxLength={24} value={input} onChange={(e) => setInput(e.target.value)} placeholder="NSE symbol e.g. TCS" />
               <button disabled={loading}>{loading ? 'Running…' : res && res.ticker === ticker ? 'Re-run' : 'Analyse'}</button>
             </form>
-            <div className="chips">
-              {universe.map((t) => <button key={t} className="chip" disabled={loading} onClick={() => { setInput(t); run(t) }}>{t.replace('.NS', '')}</button>)}
+            <div className="chips" role="group" aria-label="Quick picks">
+              {universe.map((t) => <button type="button" key={t} className="chip" disabled={loading} onClick={() => { setInput(t); run(t) }}>{t.replace('.NS', '')}</button>)}
             </div>
-            {err && <div className="err">{err}</div>}
+            {err && <div className="err" role="alert">{err}</div>}
           </section>
           <FeedPanel ticker={ticker} feed={feed} onChange={loadFeed} />
           <section className="card how">
@@ -309,19 +341,19 @@ export default function App() {
           </section>
         </aside>
 
-        <div className="content">
+        <div className="content" id="results" tabIndex={-1} aria-busy={loading} aria-live="polite">
           {!res && !loading && (
             <section className="card hero">
               <h1>Signal in the noise.</h1>
               <p>Pick a stock. Five AI agents research it, argue about it, cite every claim and ignore rumours. Then they explain the result in plain words.</p>
-              <button onClick={() => run()}>Analyse {input}</button>
+              <button type="button" onClick={() => run()}>Analyse {input}</button>
             </section>
           )}
-          {loading && <section className="card hero"><div className="spinner" /> <p>Researching {input}: fetching data, screening sources, running the debate…</p></section>}
+          {loading && <section className="card hero" role="status"><div className="spinner" aria-hidden="true" /> <p>Researching {input}: fetching data, screening sources, running the debate…</p></section>}
 
           {res && !loading && (
             <>
-              {res.change && <section className="card change"><h3>🔄 What changed since run #{res.run_number - 1}</h3><p>{res.change}</p></section>}
+              {res.change && <section className="card change"><h3><span aria-hidden="true">🔄 </span>What changed since run #{res.run_number - 1}</h3><p>{res.change}</p></section>}
 
               <section className="card forecast">
                 <div className="row between wrap">
@@ -345,7 +377,7 @@ export default function App() {
                   </div>
                 </div>
                 <Gauge p={f.probability} />
-                {res.consistency_check && <div className="notes small">🛡️ Consistency check: {res.consistency_check}</div>}
+                {res.consistency_check && <div className="notes small"><span aria-hidden="true">🛡️ </span>Consistency check: {res.consistency_check}</div>}
                 <details>
                   <summary>Statistical prior: how it was built</summary>
                   <ul>{f.prior_components.map((c) => <li key={c.factor}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={open} />}</li>)}</ul>
@@ -366,7 +398,7 @@ export default function App() {
               <section className="debate">
                 {['bull', 'bear', 'skeptic'].map((r) => (
                   <div key={r} className={'card agent ' + r}>
-                    <h3>{r === 'bull' ? '🐂 Bull' : r === 'bear' ? '🐻 Bear' : '🔍 Skeptic'} {res.debate[r].model && <span className="muted small model">{res.debate[r].model}</span>}</h3>
+                    <h3><span aria-hidden="true">{r === 'bull' ? '🐂 ' : r === 'bear' ? '🐻 ' : '🔍 '}</span>{r === 'bull' ? 'Bull' : r === 'bear' ? 'Bear' : 'Skeptic'} {res.debate[r].model && <span className="muted small model">{res.debate[r].model}</span>}</h3>
                     {res.debate[r].error && <div className="err small">{res.debate[r].error}</div>}
                     <ul className="claims">{res.debate[r].arguments.map((c, i) => <Claim key={i} c={c} onOpen={open} />)}</ul>
                     {res.debate[r].arguments.length === 0 && <p className="muted small">No verified arguments.</p>}
@@ -392,10 +424,10 @@ export default function App() {
                 <h3>Evidence used <span className="badge">{res.evidence.length}</span></h3>
                 <ul className="evidence">
                   {res.evidence.map((e) => (
-                    <li key={e.id} id={'ev-' + e.id} className={openId === e.id ? 'hl' : ''}>
+                    <li key={e.id} id={'ev-' + e.id} tabIndex={-1} className={openId === e.id ? 'hl' : ''}>
                       <div className="row between"><b>{e.id} · {e.source}</b><span className={'tier t' + e.tier}>Tier {e.tier}</span></div>
                       <div>{e.text}</div>
-                      <div className="muted small">{e.kind}{e.flags?.length ? ' · ' + e.flags.join(' · ') : ''}{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer">open source ↗</a></>}</div>
+                      <div className="muted small">{e.kind}{e.flags?.length ? ' · ' + e.flags.join(' · ') : ''}{safeHref(e.url) && <> · <a href={safeHref(e.url)} target="_blank" rel="noopener noreferrer">open source<span className="sr-only"> for {e.id} (opens in a new tab)</span> <span aria-hidden="true">↗</span></a></>}</div>
                     </li>
                   ))}
                 </ul>

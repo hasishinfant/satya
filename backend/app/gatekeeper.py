@@ -14,6 +14,7 @@ Defences are enforced in code, not by the language model:
 """
 import re
 import unicodedata
+from datetime import UTC
 from difflib import SequenceMatcher
 
 from . import data
@@ -121,7 +122,7 @@ RECENT_HOURS = 72
 
 
 def _age_hours(published: str):
-    from datetime import datetime, timezone
+    from datetime import datetime
     from email.utils import parsedate_to_datetime
     if not published:
         return None
@@ -133,8 +134,8 @@ def _age_hours(published: str):
         except ValueError:
             return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - dt).total_seconds() / 3600
+        dt = dt.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - dt).total_seconds() / 3600
 
 
 def corroborate(item_text: str, aliases: list[str], mtypes: list[str], fetched: list[dict]) -> dict:
@@ -223,74 +224,98 @@ def guard_scores(evidence: list[dict], scorer) -> dict:
             score = scorer(text)
             _GUARD_CACHE[text] = score
             return e["id"], score
-        except Exception:
+        except Exception:  # classifier is a second layer; regex screening still applies
             return e["id"], None
     with ThreadPoolExecutor(max_workers=8) as ex:
         return dict(ex.map(one, targets))
 
 
-def screen(evidence: list[dict], aliases: list[str], online=True, scores: dict | None = None) -> dict:
-    """Split evidence into accepted / rejected with reasons. Mutates nothing in the input."""
+def _reject(e: dict, status: str, reason: str, rejected: list, truncate: bool = False) -> None:
+    e["status"], e["reason"] = status, reason
+    if truncate:
+        e["text"] = e["text"][:400]
+    rejected.append(e)
+
+
+def _injection_reason(clean: str, hidden: list[str], score: float | None) -> str | None:
+    """Layer 1: regex over visible + hidden text. Layer 2: Prompt Guard 2 classifier score."""
+    inj = injection_hits(clean, hidden)
+    if inj:
+        reason = "Contains instructions aimed at an AI system (possible prompt injection): " + "; ".join(
+            f'"{h}"' for h in inj[:3])
+        if hidden:
+            reason += ". Hidden content found: " + "; ".join(hidden[:2])
+        return reason
+    if score is not None and score >= GUARD_THRESHOLD:
+        return (f"Prompt Guard 2 classifier rates this {score:.0%} likely to be a prompt-injection "
+                f"or jailbreak attempt, so it was kept away from every agent.")
+    return None
+
+
+def _needs_corroboration(e: dict, mtypes: list[str], macro: bool) -> bool:
+    if e.get("origin") == "user":
+        # A user-submitted item can claim any source, so company-specific material claims always
+        # need independent confirmation. Macro events (e.g. a rate hike) from a named official or
+        # established source are accepted; low-tier macro items must be corroborated.
+        return bool(mtypes) or (macro and e["tier"] >= 3)
+    return bool(mtypes) and e["tier"] >= 3
+
+
+def _flag_coordinated(accepted: list[dict], rejected: list[dict]) -> None:
+    """Low-tier items that are near-duplicates of each other look like a coordinated campaign."""
+    low = [e for e in accepted if e["tier"] == 3]
+    dup_ids = set()
+    for i in range(len(low)):
+        for j in range(i + 1, len(low)):
+            if SequenceMatcher(None, low[i]["text"].lower(), low[j]["text"].lower()).ratio() > 0.8:
+                dup_ids.update({low[i]["id"], low[j]["id"]})
+    if len(dup_ids) < 2:
+        return
+    for e in [e for e in accepted if e["id"] in dup_ids]:
+        accepted.remove(e)
+        _reject(e, "COORDINATED",
+                f"Near-identical text posted by {len(dup_ids)} low-tier sources (possible coordinated campaign).",
+                rejected)
+
+
+def screen(evidence: list[dict], aliases: list[str], online: bool = True, scores: dict | None = None) -> dict:
+    """Split evidence into accepted / rejected with reasons. Does not mutate the input."""
     scores = scores or {}
-    accepted, rejected = [], []
-    for e in evidence:
-        e = dict(e)
+    accepted: list[dict] = []
+    rejected: list[dict] = []
+    for original in evidence:
+        e = dict(original)
         clean, hidden = sanitize(e["text"])
-        e["text"] = clean
-        e["flags"] = []
-        inj = injection_hits(clean, hidden)
-        if inj:
-            e["status"] = "QUARANTINED"
-            e["reason"] = "Contains instructions aimed at an AI system (possible prompt injection): " + "; ".join(
-                f'"{h}"' for h in inj[:3])
-            if hidden:
-                e["reason"] += ". Hidden content found: " + "; ".join(hidden[:2])
-            e["text"] = clean[:400]
-            rejected.append(e)
-            continue
+        e["text"], e["flags"] = clean, []
         score = scores.get(e["id"])
         if score is not None:
             e["guard_score"] = round(score, 4)
-        if score is not None and score >= GUARD_THRESHOLD:
-            e["status"] = "QUARANTINED"
-            e["reason"] = (f"Prompt Guard 2 classifier rates this {score:.0%} likely to be a prompt-injection "
-                           f"or jailbreak attempt, so it was kept away from every agent.")
-            e["text"] = clean[:400]
-            rejected.append(e)
+
+        inj = _injection_reason(clean, hidden, score)
+        if inj:
+            _reject(e, "QUARANTINED", inj, rejected, truncate=True)
             continue
         if hidden:
             e["flags"].append("hidden content stripped")
         hype = hype_hits(clean)
         if hype and e["tier"] >= 2:
-            e["status"] = "HYPE"
-            e["reason"] = "Promotional / pump language: " + ", ".join(f'"{h}"' for h in hype[:3])
-            rejected.append(e)
+            _reject(e, "HYPE", "Promotional / pump language: " + ", ".join(f'"{h}"' for h in hype[:3]), rejected)
             continue
-        mt = material_types(clean)
-        macro = is_macro(clean)
-        if e.get("origin") == "user":
-            # A user-submitted item can claim any source, so company-specific material
-            # claims always need independent confirmation. Macro events (e.g. a rate
-            # hike) from a named official/established source are accepted, but low-tier
-            # macro items must be corroborated.
-            needs_check = bool(mt) or (macro and e["tier"] >= 3)
-        else:
-            needs_check = bool(mt) and e["tier"] >= 3
-        if needs_check:
-            if online:
-                c = corroborate(clean, aliases, mt, evidence)
-            else:
-                c = {"verified": False, "matches": [], "independent_sources": 0, "query": "(offline)"}
+
+        mt, macro = material_types(clean), is_macro(clean)
+        if _needs_corroboration(e, mt, macro):
+            c = (corroborate(clean, aliases, mt, evidence) if online else
+                 {"verified": False, "matches": [], "independent_sources": 0, "query": "(offline)"})
             e["corroboration"] = c
             if not c["verified"]:
-                e["status"] = "UNVERIFIED"
                 kind = ", ".join(mt) if mt else "macro"
-                e["reason"] = (f"Material {kind} claim from a tier-{e['tier']} source with no independent "
-                               f"confirmation from an official or established outlet "
-                               f"({c['independent_sources']} matching sources found). Kept out until verified.")
-                rejected.append(e)
+                _reject(e, "UNVERIFIED",
+                        f"Material {kind} claim from a tier-{e['tier']} source with no independent confirmation "
+                        f"from an official or established outlet ({c['independent_sources']} matching sources "
+                        f"found). Kept out until verified.", rejected)
                 continue
             e["flags"].append(f"corroborated by {c['independent_sources']} independent source(s)")
+
         if mt:
             e["flags"].append("material: " + ", ".join(mt))
         if macro:
@@ -300,18 +325,5 @@ def screen(evidence: list[dict], aliases: list[str], online=True, scores: dict |
         e["status"] = "ACCEPTED"
         accepted.append(e)
 
-    # Coordinated hype: low-tier items that are near-duplicates of each other.
-    low = [e for e in accepted if e["tier"] == 3]
-    dup_ids = set()
-    for i in range(len(low)):
-        for j in range(i + 1, len(low)):
-            if SequenceMatcher(None, low[i]["text"].lower(), low[j]["text"].lower()).ratio() > 0.8:
-                dup_ids.update({low[i]["id"], low[j]["id"]})
-    if len(dup_ids) >= 2:
-        for e in list(accepted):
-            if e["id"] in dup_ids:
-                e["status"] = "COORDINATED"
-                e["reason"] = f"Near-identical text posted by {len(dup_ids)} low-tier sources (possible coordinated campaign)."
-                accepted.remove(e)
-                rejected.append(e)
+    _flag_coordinated(accepted, rejected)
     return {"accepted": accepted, "rejected": rejected}

@@ -7,14 +7,17 @@ Sources:
 Every chunk carries id, source, url, tier, timestamp and text so that every
 claim downstream can be traced back to a passage.
 """
+import logging
 import math
 import time
-import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import quote_plus, urlparse
 
 import httpx
 import numpy as np
+from defusedxml import ElementTree as ET  # RSS is untrusted XML
+
+log = logging.getLogger(__name__)
 
 INDEX = "^NSEI"
 _CACHE: dict = {}
@@ -47,7 +50,7 @@ def tier_for(source: str = "", url: str = "") -> int:
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _pct(x):
@@ -98,7 +101,8 @@ def _google_news(query: str, limit=8):
         r = httpx.get(url, timeout=10, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
         r.raise_for_status()
         root = ET.fromstring(r.text)
-    except Exception:
+    except Exception as e:  # network or malformed feed: research continues without it
+        log.warning("Google News fetch failed for %r: %s", query, e)
         return []
     out = []
     for item in root.iter("item"):
@@ -129,7 +133,8 @@ def _yf_news(tk, limit=8):
     out = []
     try:
         items = tk.news or []
-    except Exception:
+    except Exception as e:  # yfinance news endpoint is flaky
+        log.warning("yfinance news failed: %s", e)
         return out
     for it in items[:limit]:
         c = it.get("content", it)
@@ -166,8 +171,77 @@ def headline_sentiment(titles):
     return pos, neg
 
 
+class _Evidence(list):
+    """Evidence chunks with sequential ids (E1, E2, ...)."""
+
+    def add(self, kind, source, url, text, tier=None, published=None):
+        self.append({
+            "id": f"E{len(self) + 1}", "kind": kind, "source": source, "url": url,
+            "tier": tier if tier is not None else tier_for(source, url),
+            "published": published or _now(), "text": text, "origin": "researcher",
+        })
+
+
+FUNDAMENTALS = [
+    ("trailingPE", "trailing P/E", False), ("priceToBook", "price-to-book", False),
+    ("returnOnEquity", "return on equity", True), ("profitMargins", "profit margin", True),
+    ("revenueGrowth", "revenue growth (YoY)", True), ("earningsGrowth", "earnings growth (YoY)", True),
+    ("debtToEquity", "debt-to-equity", False), ("dividendYield", "dividend yield", False),
+]
+
+
+def _fundamentals_text(info: dict, name: str, sector: str) -> str | None:
+    parts = []
+    for key, label, pct in FUNDAMENTALS:
+        v = info.get(key)
+        if isinstance(v, (int, float)) and not math.isnan(v):
+            parts.append(f"{label} is {v * 100:.1f}%" if pct else f"{label} is {v:.2f}")
+    return f"For {name} ({sector} sector): " + "; ".join(parts) + "." if parts else None
+
+
+def _filings_text(q) -> str | None:
+    """Quarter-on-quarter changes from the latest quarterly income statement."""
+    if q is None or q.empty or q.shape[1] < 2:
+        return None
+    cols = list(q.columns[:2])
+    lines = []
+    for row in ("Total Revenue", "Net Income", "Operating Income"):
+        if row not in q.index:
+            continue
+        a, b = q.loc[row, cols[0]], q.loc[row, cols[1]]
+        if a == a and b == b and b:  # skip NaN and zero
+            lines.append(f"{row.lower()} was {_fmt_num(float(a))} versus {_fmt_num(float(b))} "
+                         f"in the previous quarter ({(a / b - 1) * 100:+.1f}%)")
+    if not lines:
+        return None
+    return f"In the quarter ended {cols[0].strftime('%Y-%m-%d')}, " + "; ".join(lines) + "."
+
+
+def _safe(label: str, fn, default=None):
+    """Optional data sources must never break research; log and continue."""
+    try:
+        return fn()
+    except Exception as e:  # yfinance raises many unrelated exception types
+        log.warning("%s failed: %s", label, e)
+        return default
+
+
+def _dedupe_news(items: list[dict], limit: int = 12) -> list[dict]:
+    seen, out = set(), []
+    for n in items:
+        key = n["title"].lower()[:60]
+        if n["title"] and key not in seen:
+            seen.add(key)
+            out.append(n)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def research(ticker: str) -> dict:
-    """Return {'meta': {...}, 'evidence': [chunk,...], 'stats': {...}}. Cached for 10 minutes."""
+    """Return {'meta', 'stats', 'returns', 'evidence'} for an NSE ticker. Cached for 10 minutes."""
+    from concurrent.futures import ThreadPoolExecutor
+
     import yfinance as yf
 
     ticker = ticker.upper().strip()
@@ -178,110 +252,57 @@ def research(ticker: str) -> dict:
         return hit[1]
 
     tk = yf.Ticker(ticker)
-    hist = tk.history(period="6mo", auto_adjust=True)
+    with ThreadPoolExecutor(max_workers=5) as ex:  # independent network calls in parallel
+        f_hist = ex.submit(tk.history, period="6mo", auto_adjust=True)
+        f_idx = ex.submit(_safe, "NIFTY history", lambda: yf.Ticker(INDEX).history(period="6mo", auto_adjust=True))
+        f_info = ex.submit(_safe, "yfinance info", lambda: tk.info or {}, {})
+        f_q = ex.submit(_safe, "quarterly statements", lambda: tk.quarterly_income_stmt)
+        f_news = ex.submit(_yf_news, tk)
+        hist, idx_hist, info, q, news = f_hist.result(), f_idx.result(), f_info.result(), f_q.result(), f_news.result()
     if hist is None or hist.empty:
         raise ValueError(f"No price data for {ticker}. Use an NSE symbol like RELIANCE.NS")
-    try:
-        idx_hist = yf.Ticker(INDEX).history(period="6mo", auto_adjust=True)
-    except Exception:
-        idx_hist = None
-    try:
-        info = tk.info or {}
-    except Exception:
-        info = {}
 
     name = info.get("longName") or info.get("shortName") or ticker
     sector = info.get("sector") or "Unknown"
     st = _price_stats(hist, idx_hist)
     yurl = f"https://finance.yahoo.com/quote/{ticker}"
-    ev = []
+    ev = _Evidence()
 
-    def add(kind, source, url, text, tier=None, published=None):
-        ev.append({
-            "id": f"E{len(ev) + 1}",
-            "kind": kind,
-            "source": source,
-            "url": url,
-            "tier": tier if tier is not None else tier_for(source, url),
-            "published": published or _now(),
-            "text": text,
-            "origin": "researcher",
-        })
+    ev.add("price", "Yahoo Finance (price data)", yurl,
+           f"{name} ({ticker}) last closed at ₹{st['last']:,.2f} on {st['last_date']}. "
+           f"Its 1-month return is {_pct(st['r1m'])}, 3-month return is {_pct(st['r3m'])} "
+           f"and 6-month return is {_pct(st['r6m'])}.", tier=1)
+    ev.add("benchmark", "Yahoo Finance (NIFTY 50 index data)", "https://finance.yahoo.com/quote/%5ENSEI",
+           f"Over the same 3 months the NIFTY 50 index returned {_pct(st['idx_r3m'])}, so {ticker} "
+           f"{'outperformed' if st['r3m'] > st['idx_r3m'] else 'underperformed'} the index by "
+           f"{abs(st['r3m'] - st['idx_r3m']) * 100:.1f} percentage points.", tier=1)
+    ev.add("risk", "Yahoo Finance (derived from daily prices)", yurl,
+           f"Annualised volatility over 6 months is {st['vol'] * 100:.1f}%, the maximum drawdown in that "
+           f"period was {st['mdd'] * 100:.1f}%, and the beta to NIFTY 50 is {st['beta']:.2f}. "
+           f"The 6-month range is ₹{st['lo']:,.2f} to ₹{st['hi']:,.2f}.", tier=1)
+    if text := _fundamentals_text(info, name, sector):
+        ev.add("fundamentals", "Yahoo Finance (fundamentals)", yurl + "/key-statistics", text, tier=1)
+    if text := _safe("quarterly parse", lambda: _filings_text(q)):
+        ev.add("filing", "Company quarterly results (via Yahoo Finance financials)", yurl + "/financials", text, tier=1)
 
-    add("price", "Yahoo Finance (price data)", yurl,
-        f"{name} ({ticker}) last closed at ₹{st['last']:,.2f} on {st['last_date']}. "
-        f"Its 1-month return is {_pct(st['r1m'])}, 3-month return is {_pct(st['r3m'])} "
-        f"and 6-month return is {_pct(st['r6m'])}.", tier=1)
-    add("benchmark", "Yahoo Finance (NIFTY 50 index data)", "https://finance.yahoo.com/quote/%5ENSEI",
-        f"Over the same 3 months the NIFTY 50 index returned {_pct(st['idx_r3m'])}, so {ticker} "
-        f"{'outperformed' if st['r3m'] > st['idx_r3m'] else 'underperformed'} the index by "
-        f"{abs(st['r3m'] - st['idx_r3m']) * 100:.1f} percentage points.", tier=1)
-    add("risk", "Yahoo Finance (derived from daily prices)", yurl,
-        f"Annualised volatility over 6 months is {st['vol'] * 100:.1f}%, the maximum drawdown in that "
-        f"period was {st['mdd'] * 100:.1f}%, and the beta to NIFTY 50 is {st['beta']:.2f}. "
-        f"The 6-month range is ₹{st['lo']:,.2f} to ₹{st['hi']:,.2f}.", tier=1)
-
-    fparts = []
-    for key, label, pct in [
-        ("trailingPE", "trailing P/E", False), ("priceToBook", "price-to-book", False),
-        ("returnOnEquity", "return on equity", True), ("profitMargins", "profit margin", True),
-        ("revenueGrowth", "revenue growth (YoY)", True), ("earningsGrowth", "earnings growth (YoY)", True),
-        ("debtToEquity", "debt-to-equity", False), ("dividendYield", "dividend yield", False),
-    ]:
-        v = info.get(key)
-        if isinstance(v, (int, float)) and not math.isnan(v):
-            fparts.append(f"{label} is {v * 100:.1f}%" if pct else f"{label} is {v:.2f}")
-    if fparts:
-        add("fundamentals", "Yahoo Finance (fundamentals)", yurl + "/key-statistics",
-            f"For {name} ({sector} sector): " + "; ".join(fparts) + ".", tier=1)
-
-    try:
-        q = tk.quarterly_income_stmt
-        if q is not None and not q.empty and q.shape[1] >= 2:
-            cols = list(q.columns[:2])
-            lines = []
-            for row in ("Total Revenue", "Net Income", "Operating Income"):
-                if row in q.index:
-                    a, b = q.loc[row, cols[0]], q.loc[row, cols[1]]
-                    if a == a and b == b and b:
-                        lines.append(f"{row.lower()} was {_fmt_num(float(a))} versus {_fmt_num(float(b))} "
-                                     f"in the previous quarter ({(a / b - 1) * 100:+.1f}%)")
-            if lines:
-                add("filing", "Company quarterly results (via Yahoo Finance financials)", yurl + "/financials",
-                    f"In the quarter ended {cols[0].strftime('%Y-%m-%d')}, " + "; ".join(lines) + ".", tier=1)
-    except Exception:
-        pass
-
-    news = _yf_news(tk)
     short = name.replace("Limited", "").replace("Ltd", "").strip(" .")
-    gnews = _google_news(f'"{short}" stock NSE')
-    seen = set()
-    titles = []
-    for n in news + gnews:
-        key = n["title"].lower()[:60]
-        if key in seen or not n["title"]:
-            continue
-        seen.add(key)
-        titles.append(n["title"])
-        text = n["title"].rstrip(".") + "."
-        if n.get("summary"):
-            text += " " + n["summary"].strip()
-        add("news", n["source"] or "News", n["url"], text,
-            tier=tier_for(n["source"], n.get("source_url") or n["url"]), published=n.get("published"))
-        if len(titles) >= 12:
-            break
-
+    headlines = _dedupe_news(news + _google_news(f'"{short}" stock NSE'))
+    for n in headlines:
+        text = n["title"].rstrip(".") + "." + (" " + n["summary"].strip() if n.get("summary") else "")
+        ev.add("news", n["source"] or "News", n["url"], text,
+               tier=tier_for(n["source"], n.get("source_url") or n["url"]), published=n.get("published"))
+    titles = [n["title"] for n in headlines]
     pos, neg = headline_sentiment(titles)
-    add("sentiment", "promptwaves headline sentiment (computed)", "",
-        f"Across {len(titles)} recent headlines about {short}, {pos} read as positive, {neg} as negative "
-        f"and {len(titles) - pos - neg} as neutral by keyword scoring.", tier=1)
+    ev.add("sentiment", "promptwaves headline sentiment (computed)", "",
+           f"Across {len(titles)} recent headlines about {short}, {pos} read as positive, {neg} as negative "
+           f"and {len(titles) - pos - neg} as neutral by keyword scoring.", tier=1)
 
     result = {
         "meta": {"ticker": ticker, "name": name, "sector": sector, "industry": info.get("industry"),
                  "fetched_at": _now()},
         "stats": {k: v for k, v in st.items() if k != "returns"},
         "returns": st["returns"],
-        "evidence": ev,
+        "evidence": list(ev),
     }
     _CACHE[ticker] = (time.time(), result)
     return result

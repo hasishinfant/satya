@@ -41,10 +41,12 @@ def evidence_block(accepted):
 
 
 # ---------------------------------------------------------------- guardrails
+# Negated phrases ("not a guarantee", "no assured returns") are already safe, so they are left alone.
+_NOT_NEGATED = r"(?<!not )(?<!not a )(?<!no )(?<!never )(?<!isn't )(?<!without )"
 BANNED = [
-    (re.compile(r"\bguarantee(d|s)?\b", re.I), "expected (not guaranteed)"),
-    (re.compile(r"\bassured returns?\b", re.I), "possible returns"),
-    (re.compile(r"\b(risk[- ]free|can'?t lose|sure[- ]shot)\b", re.I), "risky"),
+    (re.compile(_NOT_NEGATED + r"\bguarantee(d|s)?\b", re.I), "expected (not guaranteed)"),
+    (re.compile(_NOT_NEGATED + r"\bassured returns?\b", re.I), "possible returns"),
+    (re.compile(_NOT_NEGATED + r"\b(risk[- ]free|sure[- ]shot)\b", re.I), "risky"),
     (re.compile(r"\byou should (buy|sell)\b", re.I), "the model leans toward"),
     (re.compile(r"\b(buy|sell) (it )?now\b", re.I), "watch"),
 ]
@@ -225,9 +227,13 @@ def explain(meta, forecast, thesis, rejected, change, meter, online, guard_log):
             f"Ignored items: {rej_txt}\nWhat changed since last run: {change or 'first run'}")
     try:
         out = llm.chat_json(system, user, meter, big=False, temperature=0.3)
-    except Exception:
+    except Exception:  # LLM down or rate-limited: fall back to the deterministic template
         return explain(meta, forecast, thesis, rejected, change, meter, False, guard_log)
     out.pop("_model", None)
+    if not isinstance(out.get("summary_en"), str) or not out["summary_en"].strip():
+        return explain(meta, forecast, thesis, rejected, change, meter, False, guard_log)
+    if not isinstance(out.get("jargon"), list):
+        out["jargon"] = []
     for k in ("summary_en", "summary_hi"):
         out[k] = guard(out.get(k, ""), guard_log)
     return out
@@ -258,8 +264,8 @@ def change_explanation(prev, cur, new_accepted, new_rejected, meter, online):
               'Return JSON: {"explanation": str}')
     user = f"{base}\nNew accepted evidence: {acc}\nNew rejected items: {rej}"
     try:
-        return base + " " + llm.chat_json(system, user, meter, big=False)["explanation"]
-    except Exception:
+        return base + " " + str(llm.chat_json(system, user, meter, big=False)["explanation"])
+    except Exception:  # the numeric summary in `base` is always correct on its own
         return base
 
 

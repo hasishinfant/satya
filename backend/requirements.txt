@@ -6,3 +6,4 @@ pandas>=2.2
 numpy>=1.26
 pypdf==5.1.0
 python-multipart==0.0.20
+defusedxml==0.7.1

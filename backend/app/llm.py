@@ -101,61 +101,76 @@ def _body(model, system, user, temperature):
     return body
 
 
-def chat_json(system: str, user: str, meter: CostMeter, big=True, temperature=0.2, model=None) -> dict:
-    """Call Groq and return a JSON object. On rate limits it fails over to another model
-    (each model has its own per-minute token budget) instead of waiting. Raises if all fail.
-    The returned dict has "_model" set to the model that actually answered."""
+def _parse(data: dict, model: str) -> dict:
+    out = json.loads(data["choices"][0]["message"]["content"])
+    if isinstance(out, list):  # some models wrap the object in a list
+        out = out[0] if len(out) == 1 and isinstance(out[0], dict) else {"arguments": out}
+    if not isinstance(out, dict):
+        raise ValueError("model did not return a JSON object")
+    out["_model"] = model
+    return out
+
+
+def _attempt(model: str, system: str, user: str, temperature: float, meter: CostMeter) -> tuple[str, object]:
+    """One HTTP call. Returns ("ok", dict) | ("rate", seconds) | ("json", msg) | ("next", msg) | ("retry", msg)."""
+    headers = {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
+    t0 = time.time()
+    try:
+        r = httpx.post(GROQ_URL, json=_body(model, system, user, temperature), headers=headers, timeout=60)
+    except httpx.HTTPError as e:
+        return "retry", f"{model}: {e}"
+    if r.status_code == 429:
+        try:
+            return "rate", float(r.headers.get("retry-after", 0))
+        except ValueError:
+            return "rate", 0.0
+    if r.status_code == 400 and "json_validate_failed" in r.text:
+        return "json", f"{model} returned invalid JSON"
+    if r.status_code in (401, 403):
+        raise PermissionError(f"Groq {r.status_code}: check GROQ_API_KEY")
+    if r.status_code >= 400:
+        return ("next" if r.status_code < 500 else "retry"), f"{model}: HTTP {r.status_code} {r.text[:120]}"
+    data = r.json()
+    meter.add(model, data.get("usage", {}), time.time() - t0)
+    try:
+        return "ok", _parse(data, model)
+    except ValueError as e:  # includes json.JSONDecodeError
+        return "json", f"{model}: {e}"
+
+
+def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temperature: float = 0.2,
+              model: str | None = None) -> dict:
+    """Call Groq and return a JSON object (with "_model" = the model that answered).
+
+    Each model has its own per-minute token budget, so on a rate limit the call fails over to the
+    next model instead of waiting. If every model is limited, it waits once and retries the first.
+    """
     first = model or (BIG_MODEL if big else SMALL_MODEL)
     chain = [first] + [m for m in FALLBACK_ORDER if m != first]
-    headers = {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
-    last_err = None
-    min_wait = None
-    chain = chain + [first]  # final retry on the first model after waiting out the limit
-    for idx, m in enumerate(chain):
-        if idx == len(chain) - 1:
-            if min_wait is None:
-                break
-            time.sleep(min(min_wait, 25))
+    last_err, min_wait = None, None
+    for m in chain:
         temp = temperature
         for attempt in range(2):
-            t0 = time.time()
-            try:
-                r = httpx.post(GROQ_URL, json=_body(m, system, user, temp), headers=headers, timeout=60)
-                if r.status_code == 429:
-                    last_err = f"{m} rate limited"
-                    try:
-                        wait = float(r.headers.get("retry-after", 0))
-                    except ValueError:
-                        wait = 0
-                    min_wait = wait if min_wait is None else min(min_wait, wait)
-                    if wait <= 4 and attempt == 0:
-                        time.sleep(max(wait, 1))
-                        continue
-                    break  # fail over to the next model
-                if r.status_code == 400 and "json_validate_failed" in r.text:
-                    last_err = f"{m} returned invalid JSON"
-                    temp = 0.0
+            kind, val = _attempt(m, system, user, temp, meter)
+            if kind == "ok":
+                return val
+            if kind == "rate":
+                last_err = f"{m} rate limited"
+                min_wait = val if min_wait is None else min(min_wait, val)
+                if val <= 4 and attempt == 0:
+                    time.sleep(max(val, 1))
                     continue
-                if r.status_code in (401, 403):
-                    raise PermissionError(f"Groq {r.status_code}: check GROQ_API_KEY")
-                if 400 <= r.status_code < 500:
-                    last_err = f"{m}: HTTP {r.status_code} {r.text[:120]}"
-                    break
-                r.raise_for_status()
-                data = r.json()
-                meter.add(m, data.get("usage", {}), time.time() - t0)
-                out = json.loads(data["choices"][0]["message"]["content"])
-                if isinstance(out, list):  # some models wrap the object in a list
-                    out = out[0] if len(out) == 1 and isinstance(out[0], dict) else {"arguments": out}
-                if not isinstance(out, dict):
-                    raise ValueError("model did not return a JSON object")
-                out["_model"] = m
-                return out
-            except PermissionError:
-                raise
-            except Exception as e:  # network / parse errors: retry once, then next model
-                last_err = f"{m}: {e}"
-                time.sleep(0.5)
+                break
+            last_err = val
+            if kind == "next":
+                break
+            temp = 0.0 if kind == "json" else temp
+            time.sleep(0.5 if kind == "retry" else 0)
+    if min_wait is not None:  # everything was rate limited: wait out the shortest limit once
+        time.sleep(min(min_wait, 25))
+        kind, val = _attempt(first, system, user, temperature, meter)
+        if kind == "ok":
+            return val
     raise RuntimeError(f"All models failed: {last_err}")
 
 

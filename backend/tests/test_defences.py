@@ -1,7 +1,8 @@
 """Offline tests for the code-enforced defences (no network, no LLM)."""
-from app import citations, gatekeeper, risk
-import pandas as pd
 import numpy as np
+import pandas as pd
+
+from app import citations, gatekeeper, risk
 
 
 def ev(i, text, tier=3, origin="user", kind="feed", source="x"):
@@ -85,3 +86,12 @@ def test_malformed_claims_never_crash():
     ok, bad = citations.verify(["a bare string claim", {"claim": ""}], {})
     assert ok == [] and len(bad) == 1
     assert citations.verify(None, {}) == ([], [])
+
+
+def test_guardrail_rewrites_promises_but_not_negations():
+    from app.agents import guard
+    log = []
+    assert "guaranteed" not in guard("Returns are guaranteed.", log).replace("not guaranteed", "")
+    assert guard("This is a guide, not a guarantee.", []) == "This is a guide, not a guarantee."
+    assert guard("There are no assured returns.", []) == "There are no assured returns."
+    assert "risky" in guard("A risk-free bet", [])
