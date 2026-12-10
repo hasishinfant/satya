@@ -68,3 +68,17 @@ test('the paper portfolio takes a sized position when there is an edge', async (
   await expect(card).toBeVisible()
   await expect(card.locator('tbody tr').first()).toContainText(/Held \(paper\)|stays in cash/)
 })
+
+test('the whole rendered page is text and line icons, with no emoji', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Analyse/ }).first().click()
+  await expect(page.locator('.flow-panel:not(.is-live)')).toBeVisible({ timeout: 20000 })
+  await page.getByRole('button', { name: 'How it works' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  const text = await page.locator('body').innerText()
+  expect(text).not.toMatch(/\p{Extended_Pictographic}|\p{Emoji_Presentation}/u)
+  await expect(page.locator('svg.icon').first()).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toBeHidden()
+})

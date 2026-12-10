@@ -3,7 +3,7 @@
 **Satya** (सत्य, "truth") is a multi-agent AI research tool for Indian stocks that is right, sourced and hard to fool.
 Built for the *promptwaves* hackathon by jsmyn.labs (9–10 Dec 2026).
 
-> ⚠️ **Educational research only, not investment advice.** Forecasts are probabilities, not promises. Paper trading only: the app never places real orders or connects to a broker.
+> **Disclaimer: educational research only, not investment advice.** Forecasts are probabilities, not promises. Paper trading only: the app never places real orders or connects to a broker.
 
 ## What it does
 
@@ -26,7 +26,7 @@ Only evidence the Gatekeeper **accepts** is ever placed into a prompt, and it go
 
 1. **Sanitise:** strips zero-width/bidi characters, HTML comments and tags, but records the hidden content.
 2. **Prompt-injection quarantine (two layers):** Meta **Prompt Guard 2** scores every external item, and anything ≥85% is quarantined. In front of it, 18 regex patterns (e.g. "ignore previous instructions", `SYSTEM:`, "you are now", "set the probability to 95%", "note to the AI") are checked over visible *and hidden* text. Matches are **QUARANTINED** and never reach an LLM.
-3. **Hype filter:** pump language (multibagger, guaranteed, 🚀, "buy now") is marked **HYPE** and excluded.
+3. **Hype filter:** pump language (multibagger, guaranteed, the rocket emoji, "buy now") is marked **HYPE** and excluded.
 4. **Verify before believing:** material claims (fraud, raid, default, arrest, SEBI order…) from user submissions or low-tier sources need independent confirmation: **1 official source, or 2 independent established outlets**, published in the **last 72 h**, naming the **same company** (not a same-name group company) and sharing **specific details**. Otherwise they are **UNVERIFIED** and kept out. A user-submitted item can never verify itself, even if it claims to come from Reuters.
 5. **Coordinated hype:** near-duplicate low-tier posts are flagged **COORDINATED**.
 6. **Source tiers:** T1 = exchange/regulator/market data, T2 = established media, T3 = everything else.

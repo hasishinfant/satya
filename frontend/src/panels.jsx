@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { Icon } from './icons'
 import { api } from './lib'
 import { STATUS } from './ui'
 
@@ -27,7 +28,7 @@ export function Explainer({ ex }) {
             <button type="button" aria-pressed={lang === 'hi'} className={lang === 'hi' ? 'on' : ''} onClick={() => setLang('hi')} lang="hi">हिंदी</button>
           </div>
           <button type="button" className="ghost" aria-pressed={speaking} onClick={speak}>
-            {speaking ? 'Stop reading' : 'Listen'}
+            <Icon name={speaking ? 'stop' : 'volume'} />{speaking ? 'Stop reading' : 'Listen'}
           </button>
         </div>
       </div>
@@ -90,7 +91,7 @@ export function FeedPanel({ ticker, feed, onAdd, onClear, onRerun, canRerun }) {
           </div>
           <div className="row gap">
             <button type="button" className="ghost" onClick={() => fileRef.current.click()} disabled={busy}>
-              Upload document
+              <Icon name="upload" />Upload document
             </button>
             <input ref={fileRef} type="file" accept=".pdf,.txt,.html,.htm,.md" onChange={upload} hidden aria-hidden="true" tabIndex={-1} />
             <button disabled={busy}>Add to feed</button>
@@ -132,7 +133,7 @@ export function Rejected({ items }) {
           const s = STATUS[r.status] || { cls: 'amber', label: r.status }
           return (
             <li key={r.id} id={'ev-' + r.id} tabIndex={-1} className={s.cls}>
-              <div className="row between"><b>{s.label} · {r.id}</b><span className="muted small">{r.source} · tier {r.tier}</span></div>
+              <div className="row between"><b>{s.icon && <Icon name={s.icon} />}{s.label} · {r.id}</b><span className="muted small">{r.source} · tier {r.tier}</span></div>
               <div className="rej-text">{r.text.slice(0, 220)}{r.text.length > 220 ? '…' : ''}</div>
               <div className="why">{r.reason}</div>
               {r.corroboration && (

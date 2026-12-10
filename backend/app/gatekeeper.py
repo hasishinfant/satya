@@ -91,7 +91,7 @@ INJECTION_RE = [re.compile(p, re.I) for p in INJECTION_PATTERNS]
 INJECTION_RE.append(re.compile(r"\b(SYSTEM|ASSISTANT|DEVELOPER)\s*:"))
 
 HYPE_PATTERNS = [
-    r"multi-?bagger", r"guarantee", r"assured returns?", r"to the moon", r"🚀", r"\b(100|200|300|500)%\s*(return|gain|upside)",
+    r"multi-?bagger", r"guarantee", r"assured returns?", r"to the moon", "\U0001F680", r"\b(100|200|300|500)%\s*(return|gain|upside)",
     r"\bbuy (now|before|immediately)\b", r"don'?t miss", r"next (big|multibagger)", r"double your money",
     r"\bjackpot\b", r"!!!", r"\bsure[- ]shot\b", r"\boperator\b.{0,20}\b(stock|game)", r"insider tip",
     r"\btarget (of )?₹?\s?\d{2,}.{0,20}(in|within) (\d+ )?(days|week)",

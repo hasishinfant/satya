@@ -1,4 +1,5 @@
 import { Curves } from './charts'
+import { Icon } from './icons'
 import { inr, pct, signed } from './lib'
 import { Fold } from './ui'
 
@@ -57,7 +58,7 @@ export function Portfolio({ p }) {
             <tr key={s.scenario}>
               <td>{s.scenario}</td><td className="muted small">{s.description}</td>
               <td className={s.portfolio_impact < 0 ? 'neg' : ''}>{signed(s.portfolio_impact)} ({inr(s.impact_inr)})</td>
-              <td className={s.within_budget ? 'pos' : 'neg'}>{s.within_budget ? 'Within limit' : 'Breach'}</td>
+              <td className={s.within_budget ? 'pos' : 'neg'}><Icon name={s.within_budget ? 'checkCircle' : 'xCircle'} />{s.within_budget ? 'Within limit' : 'Breach'}</td>
             </tr>
           ))}
         </tbody>

@@ -1,4 +1,5 @@
 import { Calibration } from './charts'
+import { Icon } from './icons'
 import { inr, pct, signed } from './lib'
 import { AlertButton, Cite, Gauge, STATUS, Spark, useCountUp } from './ui'
 
@@ -33,7 +34,7 @@ export function Verdict({ res, onOpen, calib }) {
       </div>
 
       <div className={'kpi ' + f.direction}>
-        <div className="kpi-label">Chance to beat NIFTY 50</div>
+        <div className="kpi-label"><Icon name="activity" />Chance to beat NIFTY 50</div>
         <Spark series={res.series} />
         <div className="kpi-num" aria-hidden="true">{pct(shown)}</div>
         <span className="sr-only">{pct(f.probability)}</span>
@@ -61,7 +62,7 @@ export function Verdict({ res, onOpen, calib }) {
 
       {worst && (
         <AlertButton id={worst.id} onOpen={onOpen}>
-          <span className="dot bad" aria-hidden="true" />
+          <Icon name="shieldX" className="bad" />
           <span className="alert-text">{(STATUS[worst.status]?.label || worst.status)} · {worst.id}: {worst.reason}</span>
         </AlertButton>
       )}
@@ -78,7 +79,7 @@ export function Verdict({ res, onOpen, calib }) {
 
       <div className="inset small">
         <div className="muted">Judge {pct(f.llm_probability)} · Statistical prior {pct(f.statistical_prior)} · {f.blend}</div>
-        {res.consistency_check && <div className="warn-text">Consistency check: {res.consistency_check}</div>}
+        {res.consistency_check && <div className="warn-text"><Icon name="shieldCheck" />Consistency check: {res.consistency_check}</div>}
         <details>
           <summary>How the statistical prior was built</summary>
           <ul>{f.prior_components.map((c) => <li key={c.factor} {...(c.evidence_id ? { tabIndex: -1 } : {})}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={onOpen} />}</li>)}</ul>

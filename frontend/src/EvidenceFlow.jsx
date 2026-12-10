@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Icon } from './icons'
 
 // One picture of the whole run: where each piece of evidence came from, what the Gatekeeper did with it,
 // who used it in the debate, and which way it pushed the forecast. Blocked items stop at the Gatekeeper.
@@ -194,9 +195,9 @@ export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = nul
             : 'How each source reached the forecast. Blocked items stop at the Gatekeeper.'}</p>
         </div>
         <div className="tiles">
-          <div className="tile"><div><b>Evidence used</b><small>accepted items</small></div><span className="num">{used ?? '…'}</span></div>
-          <div className="tile"><div><b>Blocked</b><small>kept out</small></div><span className={'num' + (blocked ? ' bad' : '')}>{blocked}</span></div>
-          <div className="tile"><div><b>Run</b><small>this stock</small></div><span className="num">{res ? `#${res.run_number}` : '…'}</span></div>
+          <div className="tile"><Icon name="layers" size={18} /><div><b>Evidence used</b><small>accepted items</small></div><span className="num">{used ?? '…'}</span></div>
+          <div className="tile"><Icon name="ban" size={18} /><div><b>Blocked</b><small>kept out</small></div><span className={'num' + (blocked ? ' bad' : '')}>{blocked}</span></div>
+          <div className="tile"><Icon name="rotate" size={18} /><div><b>Run</b><small>this stock</small></div><span className="num">{res ? `#${res.run_number}` : '…'}</span></div>
         </div>
       </div>
 

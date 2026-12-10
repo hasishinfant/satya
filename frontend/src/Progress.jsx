@@ -1,3 +1,4 @@
+import { Icon } from './icons'
 import { pct } from './lib'
 
 export const STEPS = [
@@ -18,7 +19,7 @@ export function Progress({ ticker, stages }) {
           const state = st?.status === 'done' ? 'done' : st ? 'running' : 'waiting'
           return (
             <li key={key} className={state}>
-              <span className="step-dot" aria-hidden="true" />
+              <span className="step-dot" aria-hidden="true">{state === 'done' && <Icon name="check" size={10} />}</span>
               <b>{label}</b>
               <span className="muted">{(st && detail(st)) || (state === 'waiting' ? 'waiting' : 'working…')}</span>
               <span className="sr-only">{state}</span>
