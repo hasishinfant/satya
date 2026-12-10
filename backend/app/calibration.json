@@ -1,0 +1,77 @@
+{
+  "question": "P(stock beats NIFTY 50 over the next 20 trading days)",
+  "model": "statistical prior only (agents.quant_prior); LLM Judge and news rules not backtested",
+  "universe": [
+    "RELIANCE.NS",
+    "TCS.NS",
+    "HDFCBANK.NS",
+    "INFY.NS",
+    "ICICIBANK.NS",
+    "ITC.NS",
+    "SBIN.NS",
+    "BHARTIARTL.NS",
+    "LT.NS",
+    "MARUTI.NS",
+    "SUNPHARMA.NS",
+    "HINDUNILVR.NS"
+  ],
+  "period": [
+    "2025-02-21",
+    "2026-11-02"
+  ],
+  "forecasts": 1008,
+  "dates": 84,
+  "base_rate": 0.483,
+  "brier": 0.2483,
+  "brier_always_50": 0.25,
+  "brier_skill_vs_50": 0.007,
+  "brier_gain_95ci": [
+    -0.0,
+    0.0034
+  ],
+  "hit_rate_when_leaning": 0.563,
+  "share_leaning": 0.375,
+  "bins": [
+    {
+      "range": "0.00\u20130.46",
+      "n": 44,
+      "predicted": 0.444,
+      "observed": 0.364
+    },
+    {
+      "range": "0.46\u20130.49",
+      "n": 245,
+      "predicted": 0.479,
+      "observed": 0.437
+    },
+    {
+      "range": "0.49\u20130.51",
+      "n": 358,
+      "predicted": 0.5,
+      "observed": 0.528
+    },
+    {
+      "range": "0.51\u20130.54",
+      "n": 317,
+      "predicted": 0.522,
+      "observed": 0.454
+    },
+    {
+      "range": "0.54\u20131.00",
+      "n": 44,
+      "predicted": 0.555,
+      "observed": 0.705
+    }
+  ],
+  "generated_at": "2026-12-10T02:51:40+00:00",
+  "split": "headline = held-out TEST half (later dates); rule chosen on TRAIN half",
+  "train": {
+    "period": [
+      "2023-06-13",
+      "2025-02-14"
+    ],
+    "forecasts": 1008,
+    "brier": 0.2494,
+    "brier_always_50": 0.25
+  }
+}

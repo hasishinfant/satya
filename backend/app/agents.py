@@ -88,23 +88,25 @@ def detect_rate_event(accepted):
     return 0, None
 
 
+# Chosen by backtest (app/backtest.py, docs in README "Calibration"): on these large NSE stocks a stock
+# that beat NIFTY over the last 3 months tends to give some of it back over the next 4 weeks. The weight
+# was picked on 2023-06..2025-02 only and checked on 2025-02..2026-11, data it never saw.
+REVERSION_WEIGHT = 0.3
+
+
 def quant_prior(stats, sector, accepted):
     """Transparent statistical prior for P(beat NIFTY over 4 weeks)."""
     comps = []
-    mom = 0.0
+    rev = 0.0
     if stats.get("idx_r3m") is not None:
         rel = stats["r3m"] - stats["idx_r3m"]
-        mom = max(-0.08, min(0.08, rel * 0.4))
-        comps.append({"factor": "3-month relative momentum", "value": f"{rel * 100:+.1f} pp vs NIFTY",
-                      "effect": round(mom, 3)})
+        rev = max(-0.08, min(0.08, -rel * REVERSION_WEIGHT))
+        comps.append({"factor": "3-month mean reversion vs NIFTY", "value": f"{rel * 100:+.1f} pp vs NIFTY",
+                      "effect": round(rev, 3)})
     else:
-        comps.append({"factor": "3-month relative momentum", "value": "NIFTY data unavailable, so skipped",
+        comps.append({"factor": "3-month mean reversion vs NIFTY", "value": "NIFTY data unavailable, so skipped",
                       "effect": 0.0})
-    short = stats["r1m"]
-    rev = max(-0.03, min(0.03, -short * 0.15)) if abs(short) > 0.08 else 0.0
-    if rev:
-        comps.append({"factor": "short-term overextension (1m)", "value": f"{short * 100:+.1f}%", "effect": round(rev, 3)})
-    p = 0.5 + mom + rev
+    p = 0.5 + rev
     direction, eid = detect_rate_event(accepted)
     if direction:
         s = risk.rate_sensitivity(sector) * direction

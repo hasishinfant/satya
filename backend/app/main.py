@@ -11,6 +11,7 @@ Security hardening:
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 from datetime import UTC, datetime
@@ -164,6 +165,17 @@ def _clean_item(title: str, body: str, source: str, url: str, ticker: str, added
     return {"title": title.strip()[:300], "body": body.strip()[:8000], "source": source.strip()[:120],
             "url": safe_url(url), "ticker": normalize_ticker(ticker, allow_market=True),
             "added_at": added_at or _now()}
+
+
+CALIBRATION = Path(__file__).with_name("calibration.json")
+
+
+@app.get("/api/calibration")
+def calibration():
+    """Held-out backtest of the statistical prior (regenerate with: python -m app.backtest)."""
+    if not CALIBRATION.exists():
+        raise HTTPException(404, "No backtest results yet")
+    return json.loads(CALIBRATION.read_text())
 
 
 @app.post("/api/analyze", dependencies=[Depends(analyze_limit)])

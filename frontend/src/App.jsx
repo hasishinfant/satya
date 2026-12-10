@@ -58,7 +58,35 @@ const level = {
   dd: (x) => (x > -0.1 ? ['Mild', 'ok'] : x > -0.2 ? ['Moderate', 'warn'] : ['Deep', 'bad']),
 }
 
-function Verdict({ res, onOpen }) {
+// Track record of the statistical half of the forecast, from the held-out backtest.
+function Calibration({ c }) {
+  if (!c) return null
+  const better = c.brier < c.brier_always_50
+  const S = 150, pad = 18, lo = 0.3, hi = 0.75
+  const xy = (v) => pad + ((v - lo) / (hi - lo)) * (S - 2 * pad)
+  return (
+    <details className="inset calib">
+      <summary>Track record: {better ? 'slightly better than a coin flip' : 'no better than a coin flip'}</summary>
+      <div className="calib-body">
+        <svg viewBox={`0 0 ${S} ${S}`} className="calib-chart" role="img"
+          aria-label={`Calibration on held-out data: ${c.bins.map((b) => `predicted ${pct(b.predicted)}, happened ${pct(b.observed)} (${b.n} forecasts)`).join('; ')}`}>
+          <rect x={pad} y={pad} width={S - 2 * pad} height={S - 2 * pad} className="calib-frame" />
+          <line x1={xy(lo)} y1={S - xy(lo)} x2={xy(hi)} y2={S - xy(hi)} className="calib-diag" />
+          {c.bins.map((b) => <circle key={b.range} cx={xy(b.predicted)} cy={S - xy(b.observed)} r={2.5 + Math.sqrt(b.n) / 4} className="calib-dot" />)}
+          <text x={S / 2} y={S - 3} className="calib-axis" textAnchor="middle">predicted</text>
+          <text x={6} y={S / 2} className="calib-axis" textAnchor="middle" transform={`rotate(-90 6 ${S / 2})`}>happened</text>
+        </svg>
+        <div className="small">
+          <p>Backtest of the <b>statistical half</b> on {c.forecasts.toLocaleString('en-IN')} past forecasts ({c.period[0]} to {c.period[1]}) that were <b>not</b> used to build it.</p>
+          <p>Brier score <b>{c.brier.toFixed(4)}</b> vs <b>{c.brier_always_50.toFixed(4)}</b> for always saying 50% (lower is better). Right {pct(c.hit_rate_when_leaning)} of the time when it leans.</p>
+          <p className="muted">The edge is small: short-term stock moves are mostly noise, so Satya stays close to 50% unless evidence says otherwise. The AI Judge half can't be backtested fairly (it knows the future).</p>
+        </div>
+      </div>
+    </details>
+  )
+}
+
+function Verdict({ res, onOpen, calib }) {
   const f = res.forecast, p = res.price
   const worst = res.rejected.find((r) => ['QUARANTINED', 'COORDINATED'].includes(r.status)) || res.rejected[0]
   const rows = [
@@ -112,6 +140,7 @@ function Verdict({ res, onOpen }) {
           <ul>{f.prior_components.map((c) => <li key={c.factor}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={onOpen} />}</li>)}</ul>
         </details>
       </div>
+      <Calibration c={calib} />
     </>
   )
 }
@@ -359,6 +388,7 @@ export default function App() {
   const [err, setErr] = useState('')
   const [feed, setFeed] = useState(() => store.get('feed', []))
   const [port, setPort] = useState(null)
+  const [calib, setCalib] = useState(null)
   const [openId, setOpenId] = useState(null)
 
   const saveFeed = (items) => { setFeed(items); store.set('feed', items) }
@@ -372,6 +402,7 @@ export default function App() {
       .then(setPort).catch(() => {})
   useEffect(() => {
     api('/api/universe').then((d) => setUniverse(d.tickers)).catch(() => {})
+    api('/api/calibration').then(setCalib).catch(() => {})
     loadPort()
     const t = new URLSearchParams(window.location.search).get('t')
     if (t) { setInput(t); run(t) }
@@ -523,7 +554,7 @@ export default function App() {
         </div>
 
         <aside className="verdict glass-strong panel" aria-label="Verdict">
-          {res && !loading ? <Verdict res={res} onOpen={open} /> : (
+          {res && !loading ? <Verdict res={res} onOpen={open} calib={calib} /> : (
             <div className="v-empty">
               <h2 className="v-title">{loading ? 'Working on it…' : 'No stock yet'}</h2>
               <p className="muted">{loading ? 'The verdict appears here when the run finishes.' : 'Search above or pick one to see the forecast, its reasons and the rumours Satya blocked.'}</p>

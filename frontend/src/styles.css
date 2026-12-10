@@ -233,3 +233,13 @@ footer { text-align: center; padding: 10px; color: #3a312a !important; font-weig
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .glass, .card { background: rgba(72, 63, 56, .97); } .glass-strong { background: rgba(48, 46, 45, .99); }
 }
+
+/* Calibration (held-out backtest) */
+.calib summary { color: var(--text-2); }
+.calib-body { display: grid; grid-template-columns: 130px 1fr; gap: 12px; align-items: start; margin-top: 10px; }
+.calib-body p { margin: 0 0 6px; line-height: 1.45; color: var(--text-2); }
+.calib-chart { width: 130px; height: 130px; }
+.calib-frame { fill: none; stroke: var(--edge); }
+.calib-diag { stroke: var(--muted); stroke-dasharray: 3 3; }
+.calib-dot { fill: var(--sand); fill-opacity: .85; stroke: rgba(0,0,0,.3); }
+.calib-axis { fill: var(--muted); font-size: 9px; }

@@ -160,3 +160,10 @@ def test_new_item_after_clear_is_reported_as_new(client):
     f2 = feed_item(client, 2, title="RBI raises repo rate by another 25 basis points", source="RBI", ticker="MARKET")
     res = analyze(client, [f2], first["memo"])  # F1 was cleared from the feed
     assert "F2" in (res["change"] or "")
+
+
+def test_calibration_is_published_and_held_out(client):
+    c = client.get("/api/calibration").json()
+    assert "TEST" in c["split"] and c["forecasts"] > 500
+    assert c["period"][0] > c["train"]["period"][1]  # scored only on dates after the ones used to choose the rule
+    assert sum(b["n"] for b in c["bins"]) == c["forecasts"]

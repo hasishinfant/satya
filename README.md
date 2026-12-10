@@ -13,7 +13,7 @@ Pick an NSE stock. Satya:
 |---|---|---|
 | 01 | **Researches** | Pulls live prices, NIFTY 50 benchmark, fundamentals, quarterly results and news, and turns each into a citable evidence chunk (`E1`, `E2`…) with source, URL, tier and timestamp. |
 | 02 | **Debates** | **Bull**, **Bear** and **Skeptic** agents argue using accepted evidence only; a **Judge** agent forms the thesis. |
-| 03 | **Commits to a forecast** | e.g. *"47% probability that RELIANCE.NS beats the NIFTY 50 over the next 4 weeks"*. The Judge's probability is blended 50/50 with a transparent statistical prior (relative momentum, overextension, volatility shrinkage, macro rate shocks) and clamped to 20–80% for calibration. |
+| 03 | **Commits to a forecast** | e.g. *"47% probability that RELIANCE.NS beats the NIFTY 50 over the next 4 weeks"*. The Judge's probability is blended 50/50 with a transparent statistical prior (3-month mean reversion vs NIFTY, volatility shrinkage, macro rate shocks; backtested, see *Calibration*) and clamped to 20–80% for calibration. |
 | 04 | **Cites everything** | Every claim must carry an evidence ID **and a verbatim quote**. A code-level verifier checks that the quote really appears in that source (light rewording is tolerated, but **every number quoted must appear in the source**); failures are dropped and counted as hallucinations. Click any citation chip to open the source passage. |
 | 05 | **Rejects manipulation** | A **Gatekeeper written in code, not delegated to the LLM**, screens everything before any model sees it (see below). |
 | 06 | **Manages risk** | ₹10 lakh paper portfolio: ≤10% per stock, ≤30% per sector, 15% drawdown budget (historical simulation), 8% stop-losses, >55% probability entry bar. Stress tests: RBI +50 bps hike, NIFTY −10%, largest sector −20%, every stop hit. |
@@ -53,6 +53,17 @@ React (Vite) UI ──► FastAPI
 
 **Offline mode:** without `GROQ_API_KEY` the full pipeline still runs. Debaters pick verbatim evidence deterministically and the forecast uses the statistical prior, so the demo never breaks.
 
+## Calibration
+
+`python -m app.backtest` (from `backend/`) replays the **statistical prior** over 4 years of daily prices for the 12 stocks in the app, rebuilding the exact point-in-time inputs the live app uses, and scores *"will it beat the NIFTY 50 over the next 20 trading days?"* once a week per stock.
+
+- **No peeking:** the rule and its weight were chosen on the first half of the dates (Jun 2023 to Feb 2025). The headline is scored only on the second half (Feb 2025 to Nov 2026), which was never used while choosing.
+- **What it found:** the original rule bet on **momentum** and was *worse than a coin flip* (Brier 0.2530 vs 0.2500). On these stocks, 3-month winners tend to give some of it back over the next 4 weeks, so the prior now uses **mean reversion**.
+- **Held-out result:** Brier **0.2483** vs 0.2500 for always saying 50% (1,008 forecasts), 56% correct when it leans one way. The edge is small, and its 95% range (date-clustered bootstrap) only just stays above zero. Short-term returns are mostly noise, and the forecast says so by staying near 50%.
+- **Not backtested:** the LLM Judge (it has read news from after the test dates, so any score would be hindsight) and the news-driven rate rule (no point-in-time news archive).
+
+The results ship in `backend/app/calibration.json`, are served at `/api/calibration`, and are shown in the app under *Track record*.
+
 ## Security
 
 - **No path traversal:** static files are resolved and must sit inside `backend/static`; secrets and source files are never served (covered by tests).
@@ -67,7 +78,7 @@ React (Vite) UI ──► FastAPI
 ## Quality
 
 - `ruff` lint (pyflakes, bugbear, bandit security rules, complexity ≤ 12) passes with zero findings.
-- **42 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation verification, risk limits, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
+- **43 offline tests** (`pytest -q` from the repo root). They cover the injection, hype, rumour and coordination defences, citation verification, risk limits, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
 - GitHub Actions CI runs the lint, tests and frontend build on every push.
 
 ## Accessibility
