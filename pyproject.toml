@@ -34,3 +34,13 @@ typeCheckingMode = "standard"
 venvPath = "backend"
 venv = ".venv"
 extraPaths = ["backend"]
+
+[tool.coverage.run]
+source = ["backend/app"]
+# Offline research scripts: they need the network, never run in the server, and publish their results as JSON.
+omit = ["backend/app/backtest.py", "backend/app/factor_search.py"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = true
