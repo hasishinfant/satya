@@ -53,3 +53,18 @@ describe('buildLiveFlow', () => {
     expect(key(buildLiveFlow(stages(4)))).toEqual(key(buildFlow(res)))
   })
 })
+
+describe('stagesFrom (replay of a cached result)', () => {
+  it('rebuilds exactly the final flow', async () => {
+    const { stagesFrom } = await import('./stream')
+    const res = {
+      meta: { name: 'Test' }, evidence: evidence.slice(0, 3), rejected: [{ ...evidence[3], status: 'QUARANTINED' }],
+      debate: { bull: { arguments: [{ evidence_id: 'E1' }] }, bear: { arguments: [{ evidence_id: 'E2' }] }, skeptic: { arguments: [{ evidence_id: 'E1' }] } },
+      citations: { dropped_as_hallucination: [] },
+      forecast: { probability: 0.5, llm_probability: 0.5, statistical_prior: 0.5, prior_components: [] },
+    }
+    const st = Object.fromEntries(stagesFrom(res).map((e) => [e.stage, e]))
+    const key = (f) => f.links.map((l) => `${l.source}>${l.target}:${[...l.ids].sort()}`).sort()
+    expect(key(buildLiveFlow(st))).toEqual(key(buildFlow(res)))
+  })
+})

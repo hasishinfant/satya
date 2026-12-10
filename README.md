@@ -120,14 +120,19 @@ The scanner now also reads a URL-decoded and a digits-for-letters copy of each i
 ## Quality
 
 - `ruff` lint (pyflakes, bugbear, bandit security rules, complexity ≤ 12) and **pyright** type checking (standard mode, every module the server runs) pass with zero findings.
-- **101 offline backend tests** (`pytest -q` from the repo root). They cover all 21 red-team attacks and the false-positive guards, PDF hidden text, citation and claim-support verification, live progress streaming, forecast range and scenarios, risk limits, correlation sizing, VaR/ES, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
-- **9 frontend unit tests** (`npm test`, Vitest): the stream reader (split lines, multi-byte characters, errors) and the Evidence Flow builders, including that the live flow ends exactly where the final flow does.
+- **104 offline backend tests** (`pytest -q` from the repo root). They cover all 21 red-team attacks and the false-positive guards, PDF hidden text, citation and claim-support verification, live progress streaming, forecast range and scenarios, risk limits, correlation sizing, VaR/ES, every security fix, and the full Market Shock flow. Network and LLM calls are faked, so no key is needed.
+- **10 frontend unit tests** (`npm test`, Vitest): the stream reader (split lines, multi-byte characters, errors) and the Evidence Flow builders, including that the live flow and a replayed cached result both end exactly where the final flow does.
 - **6 browser end-to-end tests** (`npm run e2e`, Playwright) against the real app with fake market data: analyse → flow, verdict, range and scenarios; a poisoned feed item stopped at the Gatekeeper; clicking a flow node jumps to its evidence; no motion under reduced-motion settings; on a phone, long sections fold and a citation chip unfolds its evidence; the paper portfolio sizes a position.
 - GitHub Actions CI runs lint, type check, all three test layers and the build on every push.
 
-## Under load
+## Under load, on Groq's free tier
 
-Every LLM call in a run shares one time budget (38 s, `LLM_BUDGET_SECONDS`). Rate-limit waits are capped to what is left, and once the budget is spent the remaining agents switch to rule-based picks from the same screened, cited evidence. A run therefore finishes inside the host's 60 s limit instead of timing out, and the page says plainly which agents were busy. On Groq's free tier, several simultaneous runs will hit that fallback; a paid Groq tier removes it without code changes.
+Satya runs on Groq's free tier (about 8k tokens a minute and 200k a day per model). A full analysis uses about 7.5k input tokens across three models, so the design spends tokens only where a judge's own input changes the answer:
+
+- **Shared first look:** opening a stock with no feed items for it (and no previous run in that browser) uses `GET /api/analyze/{ticker}`, which is the same for every visitor and is cached by the Vercel CDN for 15 minutes (`s-maxage`). Ten judges opening RELIANCE cost one analysis, not ten. The browser replays the stages, so the Evidence Flow still builds up step by step. An answer produced while the AI was busy is cached for only a minute.
+- **Paid only when it matters:** adding a feed item or re-running sends the private, streamed analysis, which runs the full debate on the new evidence.
+- **Quota-aware fallback:** a model that answers "try again in N minutes" (daily quota spent) is skipped until then, and calls go straight to a model that still has quota. Output is capped per call.
+- **Never times out:** every LLM call in a run shares one 38 s budget (`LLM_BUDGET_SECONDS`). Once it is spent, the remaining agents switch to rule-based picks from the same screened, cited evidence, the run finishes inside the host's 60 s limit, and the page says which agents were busy.
 
 ## Accessibility
 

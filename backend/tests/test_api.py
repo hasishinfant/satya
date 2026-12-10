@@ -231,3 +231,33 @@ def test_busy_agents_are_reported(client, monkeypatch):
     assert set(res["degraded"]["agents"]) >= {"bull", "bear", "skeptic"}
     assert "busy" in res["degraded"]["message"]
     assert res["forecast"]["probability"]  # still a complete, cited answer
+
+
+def test_first_look_is_shareable_by_the_cdn(client):
+    r = client.get("/api/analyze/TEST")
+    assert r.status_code == 200 and r.json()["ticker"] == "TEST.NS"
+    assert "s-maxage=900" in r.headers["cache-control"] and "public" in r.headers["cache-control"]
+    assert client.get("/api/analyze/..%2F..%2Fetc").status_code in (400, 404)
+
+
+def test_busy_answers_are_cached_only_briefly(client, monkeypatch):
+    from app import main, pipeline
+    real = pipeline.run_analysis
+    monkeypatch.setattr(main, "run_analysis", lambda t: {**real(t), "degraded": {"agents": ["judge"], "message": "busy"}})
+    assert "s-maxage=60" in client.get("/api/analyze/TEST").headers["cache-control"]
+
+
+def test_model_out_of_daily_quota_is_skipped(monkeypatch):
+    from app import llm
+    llm._EXHAUSTED.clear()
+    seen = []
+
+    def attempt(m, *a, **k):
+        seen.append(m)
+        return ("rate", 1300.0) if m == llm.FALLBACK_ORDER[0] else ("ok", {"ok": True, "_model": m})
+    monkeypatch.setattr(llm, "_attempt", attempt)
+    assert llm.chat_json("s", "u", llm.CostMeter(), model=llm.FALLBACK_ORDER[0])["ok"]
+    seen.clear()
+    llm.chat_json("s", "u", llm.CostMeter(), model=llm.FALLBACK_ORDER[0])
+    assert llm.FALLBACK_ORDER[0] not in seen  # not asked again until its quota resets
+    llm._EXHAUSTED.clear()

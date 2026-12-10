@@ -108,11 +108,23 @@ def available() -> bool:
 FALLBACK_ORDER = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
 
 
+MAX_OUTPUT_TOKENS = int(os.getenv("GROQ_MAX_OUTPUT_TOKENS", "1500"))
+# A model that answered "try again in N minutes" (its daily token quota is spent) is skipped until then,
+# so calls go straight to a model that still has quota instead of spending the run's time budget.
+_EXHAUSTED: dict[str, float] = {}
+EXHAUSTED_AFTER = 90  # seconds: a longer retry-after means a daily/hourly quota, not a per-minute burst
+
+
+def _usable(model: str) -> bool:
+    return _EXHAUSTED.get(model, 0) <= time.time()
+
+
 def _body(model, system, user, temperature):
     body = {
         "model": model,
         "temperature": temperature,
         "response_format": {"type": "json_object"},
+        "max_completion_tokens": MAX_OUTPUT_TOKENS,  # bounds the daily-quota cost of a rambling answer
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
     }
     if model.startswith("openai/gpt-oss"):
@@ -168,7 +180,9 @@ def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temper
     next model instead of waiting. If every model is limited, it waits once and retries the first.
     """
     first = model or (BIG_MODEL if big else SMALL_MODEL)
-    chain = [first] + [m for m in FALLBACK_ORDER if m != first]
+    chain = [m for m in [first] + [m for m in FALLBACK_ORDER if m != first] if _usable(m)]
+    if not chain:
+        raise BudgetExceeded("every model's free-tier quota is used up for now; using rule-based fallback")
     last_err, min_wait = None, None
     for m in chain:
         temp = temperature
@@ -179,6 +193,9 @@ def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temper
                 return val
             if kind == "rate":
                 last_err = f"{m} rate limited"
+                if val > EXHAUSTED_AFTER:
+                    _EXHAUSTED[m] = time.time() + val
+                    break
                 min_wait = val if min_wait is None else min(min_wait, val)
                 if val <= 4 and attempt == 0 and meter.remaining() > val + 6:
                     time.sleep(max(val, 1))
@@ -190,9 +207,10 @@ def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temper
             temp = 0.0 if kind == "json" else temp
             time.sleep(0.5 if kind == "retry" else 0)
     # Everything was rate limited: wait out the shortest limit once, if the run's budget allows it.
-    if min_wait is not None and meter.remaining() > min(min_wait, 25) + 8:
+    retry = next((m for m in chain if _usable(m)), None)
+    if retry and min_wait is not None and meter.remaining() > min(min_wait, 25) + 8:
         time.sleep(min(min_wait, 25))
-        kind, val = _attempt(first, system, user, temperature, meter)
+        kind, val = _attempt(retry, system, user, temperature, meter)
         if kind == "ok":
             return val
     raise RuntimeError(f"All models failed: {last_err}")

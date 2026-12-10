@@ -1,4 +1,4 @@
-import { readStream } from './stream'
+import { readStream, stagesFrom } from './stream'
 
 export const API = import.meta.env.VITE_API_URL || ''
 
@@ -30,4 +30,17 @@ export async function api(path, opts = {}) {
 export const store = {
   get: (k, d) => { try { return JSON.parse(localStorage.getItem('satya:' + k)) ?? d } catch { return d } },
   set: (k, v) => { try { localStorage.setItem('satya:' + k, JSON.stringify(v)) } catch { /* private mode */ } },
+}
+
+// A first look at a stock (no feed items for it, no previous run here) is the same for everyone, so it comes
+// from the shared, CDN-cached endpoint: no AI tokens spent when another visitor just ran it. The stages are
+// replayed so the Evidence Flow still builds up step by step.
+export async function analyzeShared(ticker, onStage) {
+  const res = await api('/api/analyze/' + encodeURIComponent(ticker))
+  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  for (const e of stagesFrom(res)) {
+    onStage(e)
+    if (!still) await new Promise((r) => setTimeout(r, 450))
+  }
+  return res
 }

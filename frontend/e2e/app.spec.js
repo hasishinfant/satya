@@ -33,7 +33,8 @@ test('a poisoned document from the feed is stopped at the Gatekeeper', async ({ 
 
 test('clicking a flow node jumps to the evidence behind it', async ({ page }) => {
   await page.goto('/?t=TCS')
-  await page.locator('.flow .node', { hasText: 'Accepted' }).getByText('Accepted').click()
+  await expect(page.locator('.flow-panel:not(.is-live)')).toBeVisible()  // the finished flow, not the build-up
+  await page.locator('.flow-panel:not(.is-live) .flow .node', { hasText: 'Accepted' }).getByText('Accepted').click()
   const item = page.locator('[id^="ev-"]:focus')  // the first item behind that node, scrolled to and focused
   await expect(item).toBeVisible()
   await expect(item).toBeInViewport()

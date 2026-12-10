@@ -25,7 +25,7 @@ import pandas as pd
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -200,6 +200,22 @@ def analyze(body: AnalyzeIn):
         return run_analysis(normalize_ticker(body.ticker), feed=_feed(body), memo=body.memo)
     except AnalysisError as e:
         raise HTTPException(400, str(e)) from e
+
+
+# First look at a stock (empty feed, no previous run) is the same for every visitor, so the CDN may share it:
+# many judges opening RELIANCE cost one analysis every 15 minutes instead of one each. Free-tier friendly.
+SHARED_TTL, DEGRADED_TTL = 900, 60
+
+
+@app.get("/api/analyze/{ticker}", dependencies=[Depends(analyze_limit)])
+def analyze_shared(ticker: str, response: Response):
+    try:
+        result = run_analysis(normalize_ticker(ticker))
+    except AnalysisError as e:
+        raise HTTPException(400, str(e)) from e
+    ttl = DEGRADED_TTL if result.get("degraded") else SHARED_TTL  # don't pin a busy-fallback answer for long
+    response.headers["Cache-Control"] = f"public, max-age=0, s-maxage={ttl}, stale-while-revalidate=1800"
+    return result
 
 
 @app.post("/api/analyze/stream", dependencies=[Depends(analyze_limit)])

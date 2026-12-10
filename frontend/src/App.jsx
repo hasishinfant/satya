@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import EvidenceFlow from './EvidenceFlow'
-import { analyzeStream, api, store } from './lib'
+import { analyzeShared, analyzeStream, api, store } from './lib'
 import { Explainer, FeedPanel, Rejected } from './panels'
 import { Portfolio } from './Portfolio'
 import { Progress } from './Progress'
@@ -47,8 +47,12 @@ export default function App() {
     setLoading(true); setErr(''); setStages({}); setTicker(tk.includes('.') ? tk : tk + '.NS')
     try {
       const memos = store.get('memos', {})
-      const body = { ticker: tk, feed: store.get('feed', []), memo: memos[tk.includes('.') ? tk : tk + '.NS'] || null }
-      const d = await analyzeStream(body, (e) => setStages((s) => ({ ...s, [e.stage]: e })))
+      const full = tk.includes('.') ? tk : tk + '.NS'
+      const feed = store.get('feed', [])
+      const body = { ticker: tk, feed, memo: memos[full] || null }
+      const onStage = (e) => setStages((s) => ({ ...s, [e.stage]: e }))
+      const relevant = feed.some((x) => ['MARKET', '', full].includes(x.ticker))
+      const d = !relevant && !body.memo ? await analyzeShared(full, onStage) : await analyzeStream(body, onStage)
       store.set('memos', { ...memos, [d.ticker]: d.memo })
       const positions = { ...store.get('positions', {}), [d.ticker]: d.position }
       store.set('positions', positions)
