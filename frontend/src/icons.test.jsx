@@ -9,11 +9,12 @@ const dir = new URL('.', import.meta.url).pathname
 const source = readdirSync(dir).filter((f) => f.endsWith('.jsx') && !f.includes('.test.'))
   .map((f) => readFileSync(join(dir, f), 'utf8')).join('\n')
 // Every icon name written in the UI: name="x", the quoted results inside name={...} (not the values a
-// ternary compares against), and the STATUS icon fields.
+// ternary compares against), the STATUS icon fields and icon: 'x' in step lists.
 const used = new Set([
   ...[...source.matchAll(/<Icon name="(\w+)"/g)].map((m) => m[1]),
   ...[...source.matchAll(/<Icon name=\{([^}]+)\}/g)].flatMap((m) => [...m[1].matchAll(/'(\w+)'\s*(?=:|$)/g)].map((q) => q[1])),
   ...Object.values(STATUS).map((s) => s.icon),
+  ...[...source.matchAll(/\bicon: '(\w+)'/g)].map((m) => m[1]),
 ])
 
 describe('icons', () => {

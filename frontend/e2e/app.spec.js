@@ -88,3 +88,17 @@ test('the whole rendered page is text and line icons, with no emoji', async ({ p
   await dialog.getByRole('button', { name: 'Close' }).click()
   await expect(dialog).toBeHidden()
 })
+
+test('How it works walks a new user through the journey and starts it', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'How it works' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('.journey-steps li')).toHaveCount(7)
+  await expect(dialog.locator('.journey-steps li.done')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Start with Reliance' }).click()
+  await expect(page.locator('.flow-panel:not(.is-live)')).toBeVisible({ timeout: 20000 })
+  await page.getByRole('button', { name: 'How it works' }).click()
+  await expect(dialog.locator('.journey-steps li.done')).toHaveCount(3)  // picked, saw the flow, read the verdict
+  await dialog.getByRole('button', { name: 'Try a news shock' }).click()
+  await expect(page.getByRole('dialog', { name: 'News feed' })).toBeVisible()
+})

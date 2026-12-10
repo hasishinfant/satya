@@ -174,8 +174,23 @@ details { margin-top: 8px; font-size: 13px; color: var(--muted); } summary { cur
 .drawer-head h2 { margin: 0; font-size: 20px; }
 .feed-list { list-style: none; padding: 0; margin: 12px 0 8px; font-size: 13px; display: grid; gap: 6px; }
 .feed-list li { background: var(--inset); padding: 8px 10px; border-radius: var(--r-pill); }
-.how { padding-left: 18px; margin: 0; font-size: 14px; color: var(--text-2); display: grid; gap: 10px; line-height: 1.5; }
-.how b { color: var(--text); }
+/* How it works: the user journey as a numbered timeline */
+.journey > p { margin: 0 0 14px; }
+.journey-steps { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 0; }
+.journey-steps li { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding-bottom: 16px; }
+.journey-steps li:not(:last-child)::before { content: ''; position: absolute; left: 13px; top: 30px; bottom: 2px; width: 2px; background: var(--edge); border-radius: 1px; }
+.journey-steps li.done:not(:last-child)::before { background: var(--ok); opacity: .55; }
+.j-num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; border: 1.5px solid var(--edge); background: var(--inset); color: var(--text); }
+.done .j-num { background: var(--ok); border-color: var(--ok); color: #fff; }
+.j-num .icon { margin: 0; }
+.journey-steps h3 { margin: 3px 0 4px; font-size: 15px; font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; }
+.journey-steps p { margin: 0 0 4px; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
+.journey-steps small { font-size: 12px; }
+.j-done { margin-left: 8px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ok); }
+.j-engine-title { margin: 22px 0 8px; font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.j-engine { margin: 0; display: grid; gap: 8px; font-size: 13px; line-height: 1.45; }
+.j-engine div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; }
+.j-engine dt { font-weight: 600; color: var(--text); } .j-engine dd { margin: 0; color: var(--text-2); }
 
 /* Result cards */
 .change { border-left: 3px solid var(--sand); }

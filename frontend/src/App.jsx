@@ -7,6 +7,7 @@ import { Portfolio } from './Portfolio'
 import { Progress } from './Progress'
 import { Results } from './Results'
 import { Icon } from './icons'
+import { Journey } from './Journey'
 import { Drawer, FocusCtx } from './ui'
 import { Verdict } from './Verdict'
 
@@ -75,6 +76,12 @@ export default function App() {
 
   const [drawer, setDrawer] = useState(null) // 'feed' | 'how' | null
   const closeDrawer = useCallback(() => setDrawer(null), [])
+  const journeyDone = new Set([
+    ...(res ? ['pick', 'flow', 'verdict'] : []),
+    ...(feed.length || res?.run_number > 1 ? ['shock'] : []),
+    ...(res?.change ? ['change'] : []),
+  ])
+
   const picks = (
     <div className="chips" role="group" aria-label="Quick picks">
       {universe.map((t) => <button type="button" key={t} className="chip" disabled={loading} onClick={() => { setInput(t); run(t) }}>{t.replace('.NS', '')}</button>)}
@@ -160,15 +167,10 @@ export default function App() {
         <FeedPanel ticker={ticker} feed={feed} onAdd={addFeed} onClear={() => saveFeed([])}
           canRerun={!loading} onRerun={() => { setDrawer(null); run(ticker) }} />
       </Drawer>
-      <Drawer title="How Satya works" open={drawer === 'how'} onClose={closeDrawer}>
-        <ol className="how">
-          <li><b>Researcher</b> pulls live NSE prices, fundamentals, quarterly results and news.</li>
-          <li><b>Gatekeeper</b> (code, not AI) quarantines hidden instructions, flags hype and blocks unverified claims.</li>
-          <li><b>Bull, Bear & Skeptic</b> agents debate using only accepted evidence.</li>
-          <li><b>Citation checker</b> deletes any claim whose quote isn't in its source.</li>
-          <li><b>Judge</b> commits to a probability, blended with a statistical prior.</li>
-          <li><b>Risk manager</b> sizes a paper portfolio within hard limits and stress-tests it.</li>
-        </ol>
+      <Drawer title="How it works" open={drawer === 'how'} onClose={closeDrawer}>
+        <Journey done={journeyDone} hasStock={!!res}
+          onStart={() => { setDrawer(null); setInput('RELIANCE.NS'); run('RELIANCE.NS') }}
+          onShock={() => setDrawer('feed')} />
       </Drawer>
     </div>
     </FocusCtx.Provider>
