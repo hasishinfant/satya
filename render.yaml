@@ -9,8 +9,8 @@ services:
     envVars:
       - key: GROQ_API_KEY
         sync: false
-      # Required to clear the shared feed. Render generates it; copy it from the dashboard.
-      - key: ADMIN_TOKEN
+      # Signs the run memo the browser sends back on a re-run.
+      - key: MEMO_SECRET
         generateValue: true
       # Render's proxy appends the real client IP to X-Forwarded-For; trust only that entry.
       - key: TRUST_PROXY

@@ -1,0 +1,11 @@
+backend/.venv
+backend/.env
+backend/tests
+**/__pycache__
+**/node_modules
+.pytest_cache
+.github
+render.yaml
+.env.local
+.vercel
+pyproject.toml

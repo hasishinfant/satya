@@ -6,33 +6,34 @@ Security hardening:
   * per-client rate limits on expensive endpoints
   * uploads are size-checked while streaming, never fully buffered first
   * strict security headers (CSP, nosniff, frame-deny); CORS off by default
-  * optional ADMIN_TOKEN protects clearing the shared feed
+  * stateless: the browser keeps its own feed and a signed memo of the previous run
 """
 from __future__ import annotations
 
 import io
 import os
 import re
-import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+import pandas as pd
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+from starlette.concurrency import run_in_threadpool
 
-from . import agents, llm, risk, state
+from . import agents, llm, risk
 from .pipeline import AnalysisError, run_analysis
 from .ratelimit import RateLimiter
 
 app = FastAPI(title="Satya", docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
 
 _origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["GET", "POST", "DELETE"],
-                   allow_headers=["Content-Type", "X-Admin-Token"])
+app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["GET", "POST"],
+                   allow_headers=["Content-Type"])
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; "
        "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
@@ -58,6 +59,7 @@ UNIVERSE = ["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "ICICIBANK.NS", "
             "BHARTIARTL.NS", "LT.NS", "MARUTI.NS", "SUNPHARMA.NS", "HINDUNILVR.NS"]
 TICKER_RE = re.compile(r"^[A-Z0-9&\-]{1,20}(\.(NS|BO))?$")
 MAX_UPLOAD_BYTES = 5_000_000
+MAX_FEED_ITEMS = 50
 ALLOWED_UPLOADS = (".pdf", ".txt", ".html", ".htm", ".md")
 
 SAMPLES = [
@@ -101,16 +103,6 @@ def safe_url(url: str) -> str:
     return url
 
 
-def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
-    token = os.getenv("ADMIN_TOKEN")
-    if token and not (x_admin_token and secrets.compare_digest(x_admin_token, token)):
-        raise HTTPException(403, "Admin token required")
-
-
-class AnalyzeIn(BaseModel):
-    ticker: str = Field(max_length=24)
-
-
 class FeedIn(BaseModel):
     title: str = Field(max_length=300)
     body: str = Field(default="", max_length=8000)
@@ -126,9 +118,36 @@ class FeedIn(BaseModel):
         return v
 
 
+class FeedItem(FeedIn):
+    """A feed item as the browser stores it: validated again on every analysis."""
+    id: str = Field(pattern=r"^F\d{1,6}$")
+    added_at: str = Field(default="", max_length=40)
+
+
+class AnalyzeIn(BaseModel):
+    ticker: str = Field(max_length=24)
+    feed: list[FeedItem] = Field(default_factory=list, max_length=MAX_FEED_ITEMS)
+    memo: str | None = Field(default=None, max_length=20_000)
+
+
+class Position(BaseModel):
+    ticker: str = Field(max_length=24)
+    prob: float = Field(ge=0, le=1)
+    direction: str = Field(pattern=r"^(outperform|underperform|neutral)$")
+    sector: str = Field(max_length=60)
+    vol: float = Field(ge=0, le=5)
+    beta: float = Field(ge=-5, le=5)
+    price: float = Field(gt=0)
+    returns: list[float] = Field(max_length=300)
+
+
+class PortfolioIn(BaseModel):
+    positions: list[Position] = Field(default_factory=list, max_length=30)
+
+
 @app.get("/api/health")
 def health():
-    return {"ok": True, "llm": "groq" if llm.available() else "offline", "feed_items": len(state.FEED)}
+    return {"ok": True, "llm": "groq" if llm.available() else "offline"}
 
 
 @app.get("/api/universe")
@@ -141,32 +160,25 @@ def samples():
     return {"samples": SAMPLES}
 
 
+def _clean_item(title: str, body: str, source: str, url: str, ticker: str, added_at: str = "") -> dict:
+    return {"title": title.strip()[:300], "body": body.strip()[:8000], "source": source.strip()[:120],
+            "url": safe_url(url), "ticker": normalize_ticker(ticker, allow_market=True),
+            "added_at": added_at or _now()}
+
+
 @app.post("/api/analyze", dependencies=[Depends(analyze_limit)])
 def analyze(body: AnalyzeIn):
+    feed = [{"id": f.id, **_clean_item(f.title, f.body, f.source, f.url, f.ticker, f.added_at)} for f in body.feed]
     try:
-        return run_analysis(normalize_ticker(body.ticker))
+        return run_analysis(normalize_ticker(body.ticker), feed=feed, memo=body.memo)
     except AnalysisError as e:
         raise HTTPException(400, str(e)) from e
 
 
-@app.get("/api/feed")
-def get_feed():
-    return {"items": state.FEED}
-
-
-def _add_feed(title: str, body: str, source: str, url: str, ticker: str) -> dict:
-    if len(state.FEED) >= state.MAX_FEED_ITEMS:
-        raise HTTPException(429, f"Feed is full ({state.MAX_FEED_ITEMS} items). Clear it first.")
-    item = {"id": f"F{next(state.FEED_IDS)}", "title": title.strip()[:300], "body": body.strip()[:8000],
-            "source": source.strip()[:120], "url": safe_url(url),
-            "ticker": normalize_ticker(ticker, allow_market=True), "added_at": _now()}
-    state.FEED.append(item)
-    return item
-
-
 @app.post("/api/feed", dependencies=[Depends(write_limit)])
 def add_feed(item: FeedIn):
-    return _add_feed(item.title, item.body, item.source, item.url, item.ticker)
+    """Validate and normalise a feed item. The browser stores it and sends it with each analysis."""
+    return _clean_item(item.title, item.body, item.source, item.url, item.ticker)
 
 
 async def _read_capped(file: UploadFile) -> bytes:
@@ -195,29 +207,25 @@ async def upload_feed(file: UploadFile = File(...), ticker: str = Form("MARKET")
     name = (file.filename or "document").lower()
     if not name.endswith(ALLOWED_UPLOADS):
         raise HTTPException(400, "Upload a PDF, TXT, HTML or Markdown file")
-    text = _extract_text(name, await _read_capped(file))
-    return _add_feed(Path(file.filename or "Uploaded document").name[:120], text, source, "", ticker)
+    raw = await _read_capped(file)
+    text = await run_in_threadpool(_extract_text, name, raw)  # PDF parsing must not block other requests
+    return _clean_item(Path(file.filename or "Uploaded document").name[:120], text, source, "", ticker)
 
 
-@app.delete("/api/feed", dependencies=[Depends(write_limit), Depends(require_admin)])
-def clear_feed():
-    state.FEED.clear()
-    return {"items": []}
-
-
-@app.get("/api/portfolio")
-def portfolio():
-    if not state.PORTFOLIO_INPUTS:
+@app.post("/api/portfolio")
+def portfolio(body: PortfolioIn):
+    if not body.positions:
         return {"empty": True, "message": "Analyse at least one stock to build the paper portfolio.",
                 "limits": risk.LIMITS, "disclaimer": agents.DISCLAIMER}
-    out = risk.build(state.PORTFOLIO_INPUTS)
+    inputs = {}
+    for p in body.positions:
+        t = normalize_ticker(p.ticker)
+        # Align every return series on its most recent day.
+        inputs[t] = {**p.model_dump(exclude={"ticker", "returns"}),
+                     "returns": pd.Series(p.returns, index=range(-len(p.returns), 0), dtype=float)}
+    out = risk.build(inputs)
     out["disclaimer"] = agents.DISCLAIMER
     return out
-
-
-@app.get("/api/runs/{ticker}")
-def runs(ticker: str):
-    return {"runs": state.RUNS.get(normalize_ticker(ticker), [])}
 
 
 STATIC = (Path(__file__).resolve().parent.parent / "static").resolve()

@@ -17,6 +17,13 @@ async function api(path, opts = {}) {
   return j
 }
 
+// The server is stateless (serverless hosting), so this browser keeps its own feed, the signed memo
+// of each stock's last run (for "what changed") and the portfolio positions.
+const store = {
+  get: (k, d) => { try { return JSON.parse(localStorage.getItem('satya:' + k)) ?? d } catch { return d } },
+  set: (k, v) => { try { localStorage.setItem('satya:' + k, JSON.stringify(v)) } catch { /* private mode */ } },
+}
+
 const STATUS = {
   QUARANTINED: { cls: 'red', label: 'Quarantined', icon: '⛔' },
   UNVERIFIED: { cls: 'amber', label: 'Unverified', icon: '⚠️' },
@@ -102,7 +109,7 @@ function Explainer({ ex }) {
   )
 }
 
-function FeedPanel({ ticker, onChange, feed }) {
+function FeedPanel({ ticker, feed, onAdd, onClear }) {
   const [f, setF] = useState({ title: '', body: '', source: '', url: '', scope: 'stock' })
   const [samples, setSamples] = useState([])
   const [busy, setBusy] = useState(false)
@@ -112,7 +119,7 @@ function FeedPanel({ ticker, onChange, feed }) {
 
   const add = async (item) => {
     setBusy(true); setErr('')
-    try { await api('/api/feed', { method: 'POST', body: JSON.stringify(item) }); await onChange() }
+    try { onAdd(await api('/api/feed', { method: 'POST', body: JSON.stringify(item) })) }
     catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
   const submit = (e) => {
@@ -121,23 +128,13 @@ function FeedPanel({ ticker, onChange, feed }) {
     add({ title: f.title, body: f.body, source: f.source, url: f.url, ticker: f.scope === 'market' ? 'MARKET' : ticker })
     setF({ ...f, title: '', body: '', url: '' })
   }
-  const clear = async () => {
-    setErr('')
-    try { await api('/api/feed', { method: 'DELETE' }) }
-    catch (e) {
-      const token = window.prompt('Admin token needed to clear the shared feed:')
-      if (!token) return setErr(e.message)
-      try { await api('/api/feed', { method: 'DELETE', headers: { 'X-Admin-Token': token } }) } catch (e2) { return setErr(e2.message) }
-    }
-    onChange()
-  }
   const upload = async (e) => {
     const file = e.target.files[0]
     if (!file) return
     const fd = new FormData()
     fd.append('file', file); fd.append('ticker', f.scope === 'market' ? 'MARKET' : ticker); fd.append('source', f.source || 'Uploaded document')
     setBusy(true); setErr('')
-    try { await api('/api/feed/upload', { method: 'POST', body: fd }); await onChange() }
+    try { onAdd(await api('/api/feed/upload', { method: 'POST', body: fd })) }
     catch (er) { setErr(er.message) } finally { setBusy(false); fileRef.current.value = '' }
   }
   return (
@@ -183,7 +180,7 @@ function FeedPanel({ ticker, onChange, feed }) {
               <li key={x.id}><b>{x.id}</b> {x.title} <span className="muted">· {x.source || 'no source'} · {x.ticker}</span></li>
             ))}
           </ul>
-          <button type="button" className="link" onClick={clear}>Clear feed</button>
+          <button type="button" className="link" onClick={() => { setErr(''); onClear() }}>Clear feed</button>
         </>
       )}
     </section>
@@ -265,15 +262,22 @@ export default function App() {
   const [res, setRes] = useState(null)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
-  const [feed, setFeed] = useState([])
+  const [feed, setFeed] = useState(() => store.get('feed', []))
   const [port, setPort] = useState(null)
   const [openId, setOpenId] = useState(null)
 
-  const loadFeed = async () => setFeed((await api('/api/feed')).items)
-  const loadPort = async () => setPort(await api('/api/portfolio'))
+  const saveFeed = (items) => { setFeed(items); store.set('feed', items) }
+  const addFeed = (item) => {
+    const n = store.get('nextId', 1)  // never reused, so a re-run can tell new items from old ones
+    store.set('nextId', n + 1)
+    saveFeed([...store.get('feed', []), { ...item, id: `F${n}` }].slice(-50))
+  }
+  const loadPort = (positions = store.get('positions', {})) =>
+    api('/api/portfolio', { method: 'POST', body: JSON.stringify({ positions: Object.values(positions) }) })
+      .then(setPort).catch(() => {})
   useEffect(() => {
     api('/api/universe').then((d) => setUniverse(d.tickers)).catch(() => {})
-    loadFeed(); loadPort()
+    loadPort()
     const t = new URLSearchParams(window.location.search).get('t')
     if (t) { setInput(t); run(t) }
   }, [])
@@ -283,8 +287,13 @@ export default function App() {
     if (!tk) return
     setLoading(true); setErr(''); setTicker(tk.includes('.') ? tk : tk + '.NS')
     try {
-      const d = await api('/api/analyze', { method: 'POST', body: JSON.stringify({ ticker: tk }) })
-      setRes(d); setTicker(d.ticker); setInput(d.ticker); loadPort()
+      const memos = store.get('memos', {})
+      const body = { ticker: tk, feed: store.get('feed', []), memo: memos[tk.includes('.') ? tk : tk + '.NS'] || null }
+      const d = await api('/api/analyze', { method: 'POST', body: JSON.stringify(body) })
+      store.set('memos', { ...memos, [d.ticker]: d.memo })
+      const positions = { ...store.get('positions', {}), [d.ticker]: d.position }
+      store.set('positions', positions)
+      setRes(d); setTicker(d.ticker); setInput(d.ticker); loadPort(positions)
     } catch (e) { setErr(e.message) } finally { setLoading(false) }
   }
 
@@ -321,7 +330,7 @@ export default function App() {
             </div>
             {err && <div className="err" role="alert">{err}</div>}
           </section>
-          <FeedPanel ticker={ticker} feed={feed} onChange={loadFeed} />
+          <FeedPanel ticker={ticker} feed={feed} onAdd={addFeed} onClear={() => saveFeed([])} />
           <section className="card how">
             <h3>How Satya works</h3>
             <ol>

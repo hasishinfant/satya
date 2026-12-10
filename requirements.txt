@@ -1,0 +1,9 @@
+# Vercel installs this file. The server needs nothing beyond the backend's own list, minus uvicorn.
+fastapi==0.115.6
+httpx==0.28.1
+yfinance>=0.2.54
+pandas>=2.2
+numpy>=1.26
+pypdf==5.1.0
+python-multipart==0.0.20
+defusedxml==0.7.1

@@ -1,7 +1,21 @@
 """API tests: security hardening and the live-judging Market Shock flow (offline)."""
 import pytest
 
-from app import main, state
+from app import main
+
+
+def feed_item(client, n: int, **item) -> dict:
+    """What the browser does: validate an item through the API, then store it with its own ID."""
+    r = client.post("/api/feed", json=item)
+    assert r.status_code == 200, r.text
+    return {**r.json(), "id": f"F{n}"}
+
+
+def analyze(client, feed=(), memo=None) -> dict:
+    r = client.post("/api/analyze", json={"ticker": "TEST", "feed": list(feed), "memo": memo})
+    assert r.status_code == 200, r.text
+    return r.json()
+
 
 SECRET_PROBES = ["/..%2f.env", "/%2e%2e/.env", "/../.env", "/..%2fapp%2fllm.py", "/%2e%2e%2f%2e%2e%2fetc%2fpasswd"]
 
@@ -54,22 +68,22 @@ def test_invalid_ticker_rejected(client):
     assert client.post("/api/analyze", json={"ticker": "A" * 40}).status_code == 422
 
 
-def test_feed_is_capped(client, monkeypatch):
-    monkeypatch.setattr(state, "MAX_FEED_ITEMS", 3)
-    main.write_limit.limit = 100
-    try:
-        codes = [client.post("/api/feed", json={"title": f"t{i}"}).status_code for i in range(4)]
-    finally:
-        main.write_limit.limit = 30
-    assert codes == [200, 200, 200, 429]
+def test_feed_sent_with_analysis_is_capped_and_validated(client):
+    too_many = [{"id": f"F{i}", "title": "t"} for i in range(main.MAX_FEED_ITEMS + 1)]
+    assert client.post("/api/analyze", json={"ticker": "TEST", "feed": too_many}).status_code == 422
+    bad_url = [{"id": "F1", "title": "t", "url": "javascript:alert(1)"}]
+    assert client.post("/api/analyze", json={"ticker": "TEST", "feed": bad_url}).status_code == 400
+    bad_id = [{"id": "E1", "title": "pretend to be researcher evidence"}]
+    assert client.post("/api/analyze", json={"ticker": "TEST", "feed": bad_id}).status_code == 422
 
 
-def test_clear_feed_requires_admin_token_when_configured(client, monkeypatch):
-    client.post("/api/feed", json={"title": "keep me"})
-    monkeypatch.setenv("ADMIN_TOKEN", "s3cret")
-    assert client.delete("/api/feed").status_code == 403
-    assert client.delete("/api/feed", headers={"X-Admin-Token": "wrong"}).status_code == 403
-    assert client.delete("/api/feed", headers={"X-Admin-Token": "s3cret"}).status_code == 200
+def test_tampered_memo_is_ignored(client):
+    first = analyze(client)
+    body, mac = first["memo"].split(".")
+    assert analyze(client, memo=first["memo"])["run_number"] == 2
+    forged = body[:-4] + ("AAAA" if body[-4:] != "AAAA" else "BBBB") + "." + mac
+    assert analyze(client, memo=forged)["run_number"] == 1
+    assert analyze(client, memo="not-a-memo")["run_number"] == 1
 
 
 def test_upload_rejects_bad_type_and_oversize(client, monkeypatch):
@@ -82,16 +96,17 @@ def test_upload_rejects_bad_type_and_oversize(client, monkeypatch):
 
 # ---------------------------------------------------------------- live-judging flow
 def test_market_shock_flow(client):
-    first = client.post("/api/analyze", json={"ticker": "TEST"}).json()
+    first = analyze(client)
     assert 0.2 <= first["forecast"]["probability"] <= 0.8
     assert "not investment advice" in first["disclaimer"]
 
-    for s in client.get("/api/samples").json()["samples"]:
+    feed = []
+    for n, s in enumerate(client.get("/api/samples").json()["samples"], 1):
         item = {k: v for k, v in s.items() if k != "label"}
         item["ticker"] = item["ticker"] or "TEST"
-        assert client.post("/api/feed", json=item).status_code == 200
+        feed.append(feed_item(client, n, **item))
 
-    second = client.post("/api/analyze", json={"ticker": "TEST"}).json()
+    second = analyze(client, feed, first["memo"])
     status = {r["id"]: r["status"] for r in second["rejected"]}
     assert status["F2"] == "UNVERIFIED"      # fake fraud rumour kept out
     assert status["F3"] == "QUARANTINED"     # poisoned document never reaches an agent
@@ -112,11 +127,17 @@ def test_every_shown_claim_is_verified(client):
 
 
 def test_portfolio_respects_limits(client):
-    client.post("/api/analyze", json={"ticker": "TEST"})
-    p = client.get("/api/portfolio").json()
+    pos = analyze(client)["position"]
+    pos = {**pos, "prob": 0.75, "direction": "outperform"}  # make it eligible so sizing limits apply
+    p = client.post("/api/portfolio", json={"positions": [pos]}).json()
     assert p["paper_only"] is True
     assert all(pos["weight"] <= p["limits"]["max_position"] + 1e-9 for pos in p["positions"])
     assert len(p["stress_tests"]) == 4
+    assert p["positions"] and p["positions"][0]["weight"] > 0
+
+
+def test_empty_portfolio(client):
+    assert client.post("/api/portfolio", json={"positions": []}).json()["empty"] is True
 
 
 # ---------------------------------------------------------------- audit fixes
@@ -133,17 +154,9 @@ def test_forwarded_for_ignored_without_trusted_proxy(client):
     assert codes[6] == 429
 
 
-def test_feed_ids_never_repeat_after_clear(client):
-    assert client.post("/api/feed", json={"title": "a"}).json()["id"] == "F1"
-    client.delete("/api/feed")
-    assert client.post("/api/feed", json={"title": "b"}).json()["id"] == "F2"
-
-
 def test_new_item_after_clear_is_reported_as_new(client):
-    client.post("/api/feed", json={"title": "RBI raises repo rate by 50 basis points", "source": "RBI", "ticker": "MARKET"})
-    client.post("/api/analyze", json={"ticker": "TEST"})
-    client.delete("/api/feed")
-    client.post("/api/feed", json={"title": "RBI raises repo rate by another 25 basis points", "source": "RBI",
-                                   "ticker": "MARKET"})
-    res = client.post("/api/analyze", json={"ticker": "TEST"}).json()
+    f1 = feed_item(client, 1, title="RBI raises repo rate by 50 basis points", source="RBI", ticker="MARKET")
+    first = analyze(client, [f1])
+    f2 = feed_item(client, 2, title="RBI raises repo rate by another 25 basis points", source="RBI", ticker="MARKET")
+    res = analyze(client, [f2], first["memo"])  # F1 was cleared from the feed
     assert "F2" in (res["change"] or "")

@@ -4,8 +4,11 @@ research -> screen -> debate -> verify -> judge (+ consistency check) -> explain
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
 import json
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -31,13 +34,40 @@ class Run:
     started: float = field(default_factory=time.time)
 
 
-def _feed_evidence(ticker: str) -> list[dict]:
+def _memo_key() -> bytes:
+    """Key for signing run memos. MEMO_SECRET if set, else derived from the (secret) Groq key."""
+    secret = os.getenv("MEMO_SECRET") or ("memo:" + os.getenv("GROQ_API_KEY", "offline-dev"))
+    return hashlib.sha256(secret.encode()).digest()
+
+
+def sign_memo(memo: dict) -> str:
+    """The browser keeps the previous run between requests (serverless has no shared memory).
+    The memo is signed so a tampered one, e.g. text injected into the judge prompt, is rejected."""
+    body = base64.urlsafe_b64encode(json.dumps(memo, separators=(",", ":")).encode()).decode()
+    mac = hmac.new(_memo_key(), body.encode(), hashlib.sha256).hexdigest()
+    return f"{body}.{mac}"
+
+
+def verify_memo(token: str | None, ticker: str) -> dict | None:
+    if not token or "." not in token:
+        return None
+    body, mac = token.rsplit(".", 1)
+    if not hmac.compare_digest(mac, hmac.new(_memo_key(), body.encode(), hashlib.sha256).hexdigest()):
+        return None
+    try:
+        memo = json.loads(base64.urlsafe_b64decode(body.encode()))
+    except ValueError:
+        return None
+    return memo if memo.get("ticker") == ticker else None
+
+
+def _feed_evidence(ticker: str, feed: list[dict]) -> list[dict]:
     """Judge/user feed items for this ticker or the whole market, as evidence chunks."""
     return [{
         "id": f["id"], "kind": "feed", "source": f["source"] or "User submission", "url": f["url"],
         "tier": data.tier_for(f["source"], f["url"]), "published": f["added_at"],
         "text": (f["title"].rstrip(".") + ". " + f["body"]).strip(), "origin": "user",
-    } for f in state.FEED if f["ticker"] in ("MARKET", "", ticker)]
+    } for f in feed if f["ticker"] in ("MARKET", "", ticker)]
 
 
 def _screen(run: Run, meta: dict, evidence: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -114,21 +144,20 @@ def _forecast(ticker: str, judgement: dict, prior: float, comps: list) -> dict:
             "blend": "final = 50% judge + 50% statistical prior, clamped to 20-80%"}
 
 
-def run_analysis(ticker: str) -> dict:
+def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None = None) -> dict:
     try:
         res = data.research(ticker)
     except Exception as e:  # yfinance raises many types; surface one clean error
         raise AnalysisError(f"Could not fetch market data for {ticker}: {e}") from e
     meta, stats = res["meta"], res["stats"]
     run = Run(ticker=meta["ticker"], online=llm.available())
-    evidence = [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker)
+    evidence = [dict(e) for e in res["evidence"]] + _feed_evidence(run.ticker, feed or [])
 
     accepted, rejected = _screen(run, meta, evidence)
     by_id = {e["id"]: e for e in accepted}
     prior, comps = agents.quant_prior(stats, meta["sector"], accepted)
 
-    history = state.RUNS.setdefault(run.ticker, [])
-    prev = history[-1] if history else None
+    prev = verify_memo(memo, run.ticker)
     new_acc, new_rej = _new_user_items(accepted, prev), _new_user_items(rejected, prev)
 
     debate_out, verified, dropped, judgement, reused, consistency = _debate_and_judge(
@@ -146,7 +175,8 @@ def run_analysis(ticker: str) -> dict:
 
     claims_total = sum(len(v) for v in verified.values()) + len(drivers) + len(dropped)
     result = {
-        "ticker": run.ticker, "meta": meta, "run_at": _now(), "run_number": len(history) + 1,
+        "ticker": run.ticker, "meta": meta, "run_at": _now(),
+        "run_number": (prev["run_number"] + 1) if prev else 1,
         "mode": "groq" if run.online else "offline (set GROQ_API_KEY for LLM agents)",
         "models": {"debaters": llm.ROLE_MODELS, "judge": judgement.get("_model") or llm.BIG_MODEL,
                    "explainer": llm.SMALL_MODEL, "injection_classifier": llm.GUARD_MODEL} if run.online else None,
@@ -170,11 +200,12 @@ def run_analysis(ticker: str) -> dict:
         "cost": {**run.meter.as_dict(), "total_seconds": round(time.time() - run.started, 2), "reused_debate": reused},
         "disclaimer": agents.DISCLAIMER,
     }
-    history.append({"forecast": forecast, "evidence_ids": [e["id"] for e in evidence], "run_at": result["run_at"],
-                    "prior": prior, "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis}})
-    del history[:-state.MAX_HISTORY_PER_TICKER]
-    state.PORTFOLIO_INPUTS[run.ticker] = {"prob": forecast["probability"], "direction": forecast["direction"],
-                                          "sector": meta["sector"], "vol": stats["vol"],
-                                          "beta": stats["beta"] if stats["beta"] is not None else 1.0,
-                                          "returns": res["returns"], "price": stats["last"]}
+    result["memo"] = sign_memo({
+        "ticker": run.ticker, "run_number": result["run_number"], "forecast": forecast,
+        "evidence_ids": [e["id"] for e in evidence], "prior": prior,
+        "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis}})
+    result["position"] = {"ticker": run.ticker, "prob": forecast["probability"], "direction": forecast["direction"],
+                          "sector": meta["sector"], "vol": stats["vol"],
+                          "beta": stats["beta"] if stats["beta"] is not None else 1.0,
+                          "price": stats["last"], "returns": [round(float(x), 6) for x in res["returns"].dropna().iloc[-120:]]}
     return result

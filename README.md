@@ -57,10 +57,10 @@ React (Vite) UI ──► FastAPI
 
 - **No path traversal:** static files are resolved and must sit inside `backend/static`; secrets and source files are never served (covered by tests).
 - **Safe links only:** feed URLs must be `http(s)`. The UI also re-checks links before rendering them, so `javascript:` and `data:` links are impossible.
-- **Rate limits:** 6 analyses and 30 writes per client per minute. This protects the shared LLM quota during live judging. Behind Render (`TRUST_PROXY=1`), only the proxy-appended client address is trusted, so a spoofed `X-Forwarded-For` header can't bypass the limit.
-- **Input limits:** tickers are validated by regex, text fields have length caps, the feed holds at most 200 items, uploads are size-checked while streaming (5 MB max), and only PDF/TXT/HTML/MD are accepted.
+- **Rate limits:** 6 analyses and 30 writes per client per minute. This protects the shared LLM quota during live judging. Behind a hosting proxy (`TRUST_PROXY=1`), only the proxy-appended client address is trusted, so a spoofed `X-Forwarded-For` header can't bypass the limit.  On serverless hosting the count is kept per warm instance, so there it is a soft limit.
+- **Input limits:** tickers are validated by regex, text fields have length caps, a request carries at most 50 feed items, uploads are size-checked while streaming (5 MB max), and only PDF/TXT/HTML/MD are accepted.
 - **Headers:** strict Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, Referrer-Policy and Permissions-Policy. CORS is off by default.
-- **`ADMIN_TOKEN`:** clearing the shared feed requires the token (compared in constant time). `render.yaml` generates one automatically; copy it from the Render dashboard.
+- **Stateless server, signed memo:** each browser keeps its own feed, so one judge's items never leak into another's run. To explain what changed on a re-run, the server returns a memo of the run signed with HMAC-SHA256 (`MEMO_SECRET`). A memo that was edited, for example to smuggle text into the Judge's prompt, fails the signature check and is ignored (covered by tests).
 - **Secrets:** the Groq key is read from the environment or a git-ignored `.env`; it is never in the repo.
 - **Untrusted XML:** RSS is parsed with `defusedxml`.
 
@@ -93,7 +93,9 @@ Tests (offline, no network or key needed): `pip install pytest && pytest -q` fro
 
 ## Deploy
 
-One Render web service (`render.yaml`) serves both the API and the built UI. Set `GROQ_API_KEY` in the Render dashboard.
+**Vercel** (live): `vercel.json` builds the React UI as static files and runs the FastAPI app as one Python function (`api/index.py`). Set `GROQ_API_KEY`, `MEMO_SECRET` and `TRUST_PROXY=1` as Vercel environment variables, then `vercel --prod`.
+
+**Render** (alternative): `render.yaml` runs one web service for both the API and the UI. Set `GROQ_API_KEY` in the Render dashboard.
 
 ## Data sources
 

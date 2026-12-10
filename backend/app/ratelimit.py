@@ -18,7 +18,7 @@ class RateLimiter:
     @staticmethod
     def client_id(request: Request) -> str:
         """Who is calling. The client controls everything in X-Forwarded-For except the LAST entry,
-        which our own proxy (Render) appends, so only that one is trusted, and only when
+        which our own hosting proxy appends, so only that one is trusted, and only when
         TRUST_PROXY=1 says a proxy is really in front of us."""
         direct = request.client.host if request.client else "unknown"
         if os.getenv("TRUST_PROXY") != "1":
