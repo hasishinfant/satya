@@ -16,6 +16,7 @@ import os
 import queue
 import re
 import threading
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -25,7 +26,7 @@ import pandas as pd
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -48,7 +49,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' https://fonts.go
 
 
 @app.middleware("http")
-async def security_headers(request: Request, call_next):
+async def security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -160,17 +161,17 @@ class PortfolioIn(BaseModel):
 
 
 @app.get("/api/health")
-def health():
+def health() -> dict:
     return {"ok": True, "llm": "groq" if llm.available() else "offline"}
 
 
 @app.get("/api/universe")
-def universe():
+def universe() -> dict:
     return {"tickers": UNIVERSE}
 
 
 @app.get("/api/samples")
-def samples():
+def samples() -> dict:
     return {"samples": SAMPLES}
 
 
@@ -184,7 +185,7 @@ CALIBRATION = Path(__file__).with_name("calibration.json")
 
 
 @app.get("/api/calibration")
-def calibration():
+def calibration() -> dict:
     """Held-out backtest of the statistical prior (regenerate with: python -m app.backtest)."""
     if not CALIBRATION.exists():
         raise HTTPException(404, "No backtest results yet")
@@ -196,7 +197,7 @@ def _feed(body: AnalyzeIn) -> list[dict]:
 
 
 @app.post("/api/analyze", dependencies=[Depends(analyze_limit)])
-def analyze(body: AnalyzeIn):
+def analyze(body: AnalyzeIn) -> dict:
     try:
         return run_analysis(normalize_ticker(body.ticker), feed=_feed(body), memo=body.memo)
     except AnalysisError as e:
@@ -222,7 +223,7 @@ def _stream(ticker: str, cache_control: str, feed: list | None = None, memo: str
 
     threading.Thread(target=work, daemon=True).start()
 
-    def lines():
+    def lines() -> Iterator[str]:
         while (event := events.get()) is not None:
             yield json.dumps(jsonable_encoder(event)) + "\n"
 
@@ -240,19 +241,19 @@ SHARED_TTL = 900
 
 
 @app.get("/api/analyze/{ticker}", dependencies=[Depends(analyze_limit)])
-def analyze_shared(ticker: str):
+def analyze_shared(ticker: str) -> StreamingResponse:
     return _stream(normalize_ticker(ticker),  # validation errors stay normal HTTP errors, never cached streams
                    f"public, max-age=0, s-maxage={SHARED_TTL}, stale-while-revalidate=1800, no-transform")
 
 
 @app.post("/api/analyze/stream", dependencies=[Depends(analyze_limit)])
-def analyze_stream(body: AnalyzeIn):
+def analyze_stream(body: AnalyzeIn) -> StreamingResponse:
     ticker, feed = normalize_ticker(body.ticker), _feed(body)  # validation errors are normal HTTP errors
     return _stream(ticker, "no-cache, no-transform", feed=feed, memo=body.memo)
 
 
 @app.post("/api/feed", dependencies=[Depends(write_limit)])
-def add_feed(item: FeedIn):
+def add_feed(item: FeedIn) -> dict:
     """Validate and normalise a feed item. The browser stores it and sends it with each analysis."""
     return _clean_item(item.title, item.body, item.source, item.url, item.ticker)
 
@@ -278,7 +279,7 @@ def _extract_text(name: str, raw: bytes) -> str:
 
 @app.post("/api/feed/upload", dependencies=[Depends(write_limit)])
 async def upload_feed(file: UploadFile = File(...), ticker: str = Form("MARKET"),  # noqa: B008
-                      source: str = Form("Uploaded document")):
+                      source: str = Form("Uploaded document")) -> dict:
     name = (file.filename or "document").lower()
     if not name.endswith(ALLOWED_UPLOADS):
         raise HTTPException(400, "Upload a PDF, TXT, HTML or Markdown file")
@@ -288,7 +289,7 @@ async def upload_feed(file: UploadFile = File(...), ticker: str = Form("MARKET")
 
 
 @app.post("/api/portfolio")
-def portfolio(body: PortfolioIn):
+def portfolio(body: PortfolioIn) -> dict:
     if not body.positions:
         return {"empty": True, "message": "Analyse at least one stock to build the paper portfolio.",
                 "limits": risk.LIMITS, "disclaimer": agents.DISCLAIMER}
@@ -329,7 +330,7 @@ if STATIC.exists():
     app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
-    def spa(path: str):
+    def spa(path: str) -> FileResponse:
         if path.startswith("api/"):
             raise HTTPException(404, "Not found")
         return FileResponse(static_file(path))

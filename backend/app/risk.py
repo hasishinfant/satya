@@ -2,6 +2,8 @@
 
 Paper trading only. No orders are ever sent anywhere.
 """
+from collections.abc import Callable
+
 import numpy as np
 import pandas as pd
 
@@ -190,7 +192,7 @@ def build(analyses: dict[str, dict], bench: pd.Series | None = None) -> dict:
             "risk_share": report["risk_share"].get(r["ticker"], 0.0),
         })
 
-    def shock(name, desc, fn):
+    def shock(name: str, desc: str, fn: Callable[[dict], float]) -> dict:
         loss = sum(r["weight"] * fn(r) for r in rows)
         return {"scenario": name, "description": desc, "portfolio_impact": round(loss, 4),
                 "impact_inr": round(loss * CAPITAL), "within_budget": loss > -LIMITS["max_drawdown"]}

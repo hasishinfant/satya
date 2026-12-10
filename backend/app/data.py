@@ -10,16 +10,23 @@ claim downstream can be traced back to a passage.
 import logging
 import math
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING, cast
 from urllib.parse import quote_plus, urlparse
 
+import httpx
 import numpy as np
+import pandas as pd
 from defusedxml import ElementTree as ET  # RSS is untrusted XML
 
 from . import llm
 
 log = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    import yfinance as yf
 
 INDEX = "^NSEI"
 _CACHE: dict[str, tuple[float, dict]] = {}  # shortcut: per-process, ticker -> (fetched_at, research), cleared at 200 entries
@@ -57,15 +64,15 @@ def tier_for(source: str = "", url: str = "", trust_name: bool = True) -> int:
     return 3
 
 
-def _now():
+def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _pct(x):
+def _pct(x: float) -> str:
     return f"{x * 100:+.1f}%"
 
 
-def _fmt_num(x):
+def _fmt_num(x: float | None) -> str | None:
     if x is None or (isinstance(x, float) and math.isnan(x)):
         return None
     if abs(x) >= 1e7:
@@ -73,46 +80,49 @@ def _fmt_num(x):
     return f"{x:,.2f}"
 
 
-def _price_stats(hist, idx_hist):
-    close = hist["Close"].dropna()
-    rets = close.pct_change().dropna()
-    stats = {
-        "last": float(close.iloc[-1]),
-        "last_date": close.index[-1].strftime("%Y-%m-%d"),
-        "r1m": float(close.iloc[-1] / close.iloc[-22] - 1) if len(close) > 22 else 0.0,
-        "r3m": float(close.iloc[-1] / close.iloc[-63] - 1) if len(close) > 63 else 0.0,
-        "r6m": float(close.iloc[-1] / close.iloc[0] - 1),
-        "vol": float(rets.std() * np.sqrt(252)),
-        "mdd": float((close / close.cummax() - 1).min()),
-        "hi": float(close.max()),
-        "lo": float(close.min()),
-        "series": [round(float(v), 2) for v in close.iloc[-120:]],
+def _price_stats(hist: pd.DataFrame, idx_hist: pd.DataFrame | None) -> dict:
+    close = cast(pd.Series, hist["Close"]).dropna()  # one column, so a Series (the stubs allow a frame)
+    rets: pd.Series = close.pct_change().dropna()
+    c, r = close.to_numpy(dtype=float), rets.to_numpy(dtype=float)
+    stats: dict = {
+        "last": float(c[-1]),
+        "last_date": pd.Timestamp(close.index[-1]).strftime("%Y-%m-%d"),
+        "r1m": float(c[-1] / c[-22] - 1) if len(c) > 22 else 0.0,
+        "r3m": float(c[-1] / c[-63] - 1) if len(c) > 63 else 0.0,
+        "r6m": float(c[-1] / c[0] - 1),
+        "vol": float(np.std(r, ddof=1) * np.sqrt(252)),
+        "mdd": float((c / np.maximum.accumulate(c) - 1).min()),
+        "hi": float(c.max()),
+        "lo": float(c.min()),
+        "series": [round(float(v), 2) for v in c[-120:]],
         "returns": rets,
     }
     # None means "unknown": never publish a placeholder as if it were a measured fact.
     beta = i3m = irets = None
     if idx_hist is not None and len(idx_hist) > 30:
-        ic = idx_hist["Close"].dropna()
+        ic = cast(pd.Series, idx_hist["Close"]).dropna()
         irets = ic.pct_change().dropna()
         joined = rets.to_frame("s").join(irets.to_frame("i"), how="inner").dropna()
-        if len(joined) > 30 and joined["i"].var() > 0:
-            beta = float(joined["s"].cov(joined["i"]) / joined["i"].var())
-            stats["tracking_error"] = float((joined["s"] - joined["i"]).std() * np.sqrt(252))
-        if len(ic) > 63:
-            i3m = float(ic.iloc[-1] / ic.iloc[-63] - 1)
+        js, ji = joined["s"].to_numpy(dtype=float), joined["i"].to_numpy(dtype=float)
+        if len(joined) > 30 and np.var(ji, ddof=1) > 0:
+            beta = float(np.cov(js, ji)[0, 1] / np.var(ji, ddof=1))
+            stats["tracking_error"] = float(np.std(js - ji, ddof=1) * np.sqrt(252))
+        icv = ic.to_numpy(dtype=float)
+        if len(icv) > 63:
+            i3m = float(icv[-1] / icv[-63] - 1)
     stats["beta"] = beta
     stats["idx_r3m"] = i3m
     stats["idx_returns"] = irets
     return stats
 
 
-def _google_news(query: str, limit=8):
+def _google_news(query: str, limit: int = 8) -> list[dict]:
     url = f"https://news.google.com/rss/search?q={quote_plus(query)}&hl=en-IN&gl=IN&ceid=IN:en"
     try:
         r = llm.HTTP.get(url, timeout=10, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"})
         r.raise_for_status()
         root = ET.fromstring(r.text)
-    except Exception as e:  # network or malformed feed: research continues without it
+    except (httpx.HTTPError, ET.ParseError, ValueError) as e:  # network or malformed/unsafe feed: research continues
         log.warning("Google News fetch failed for %r: %s", query, e)
         return []
     out = []
@@ -135,17 +145,17 @@ def _google_news(query: str, limit=8):
     return out
 
 
-def search_news(query: str, limit=10):
+def search_news(query: str, limit: int = 10) -> list[dict]:
     """Used by the gatekeeper to look for independent corroboration of a claim."""
     return _google_news(query, limit)
 
 
-def _yf_news(tk, limit=8):
+def _yf_news(tk: "yf.Ticker", limit: int = 8) -> list[dict]:
     out = []
     try:
         items = tk.news or []
-    except Exception as e:  # yfinance news endpoint is flaky
-        log.warning("yfinance news failed: %s", e)
+    except Exception as e:  # yfinance raises many unrelated types; news is optional, so log it and go on
+        log.warning("yfinance news failed: %s", e, exc_info=True)
         return out
     for it in items[:limit]:
         c = it.get("content", it)
@@ -171,7 +181,7 @@ NEG_WORDS = ("miss", "fall", "drop", "plunge", "downgrade", "loss", "weak", "pro
              "cut", "slump", "bearish", "concern", "lower", "slides", "penalty")
 
 
-def headline_sentiment(titles):
+def headline_sentiment(titles: list[str]) -> tuple[int, int]:
     pos = neg = 0
     for t in titles:
         tl = t.lower()
@@ -185,7 +195,8 @@ def headline_sentiment(titles):
 class _Evidence(list):
     """Evidence chunks with sequential ids (E1, E2, ...)."""
 
-    def add(self, kind, source, url, text, tier=None, published=None):
+    def add(self, kind: str, source: str, url: str, text: str, tier: int | None = None,
+            published: str | None = None) -> None:
         self.append({
             "id": f"E{len(self) + 1}", "kind": kind, "source": source, "url": url,
             "tier": tier if tier is not None else tier_for(source, url),
@@ -210,7 +221,7 @@ def _fundamentals_text(info: dict, name: str, sector: str) -> str | None:
     return f"For {name} ({sector} sector): " + "; ".join(parts) + "." if parts else None
 
 
-def _filings_text(q) -> str | None:
+def _filings_text(q: pd.DataFrame | None) -> str | None:
     """Quarter-on-quarter changes from the latest quarterly income statement."""
     if q is None or q.empty or q.shape[1] < 2:
         return None
@@ -228,12 +239,12 @@ def _filings_text(q) -> str | None:
     return f"In the quarter ended {cols[0].strftime('%Y-%m-%d')}, " + "; ".join(lines) + "."
 
 
-def _safe(label: str, fn, default=None):
+def _safe[T](label: str, fn: Callable[[], T], default: T | None = None) -> T | None:
     """Optional data sources must never break research; log and continue."""
     try:
         return fn()
     except Exception as e:  # yfinance raises many unrelated exception types
-        log.warning("%s failed: %s", label, e)
+        log.warning("%s failed: %s", label, e, exc_info=True)
         return default
 
 
@@ -297,7 +308,7 @@ def _fetch(ticker: str) -> tuple:
     return hist, idx_hist, info, q, news
 
 
-def _market_evidence(ev: "_Evidence", ticker: str, name: str, sector: str, st: dict, info: dict, q) -> None:
+def _market_evidence(ev: "_Evidence", ticker: str, name: str, sector: str, st: dict, info: dict, q: pd.DataFrame | None) -> None:
     """Tier-1 evidence computed from prices, the index, fundamentals and quarterly results."""
     yurl = f"https://finance.yahoo.com/quote/{ticker}"
     ev.add("price", "Yahoo Finance (price data)", yurl,

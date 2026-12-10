@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 import math
 
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 
 MIN_POINTS = 2.0      # smaller than this is not readable on screen or paper
 WHITE = 0.92          # every colour channel above this reads as white on a white page
@@ -32,7 +32,7 @@ def _rgb(op: bytes, args: list) -> tuple[float, float, float] | None:
     return None
 
 
-def _page(page) -> tuple[list[str], list[tuple[str, str]]]:
+def _page(page: PageObject) -> tuple[list[str], list[tuple[str, str]]]:
     box = page.mediabox
     x0, y0, x1, y1 = float(box.left), float(box.bottom), float(box.right), float(box.top)
     state = {"tr": 0, "fill": (0.0, 0.0, 0.0)}
@@ -40,7 +40,7 @@ def _page(page) -> tuple[list[str], list[tuple[str, str]]]:
     visible: list[str] = []
     hidden: list[tuple[str, str]] = []
 
-    def before(op, args, cm, tm):
+    def before(op: bytes, args: list, cm: list[float], tm: list[float]) -> None:
         if op == b"Tr" and args:
             state["tr"] = int(args[0])
         elif op in (b"g", b"rg", b"k", b"sc", b"scn"):
@@ -52,7 +52,7 @@ def _page(page) -> tuple[list[str], list[tuple[str, str]]]:
         elif op == b"Q" and stack:
             state.update(stack.pop())
 
-    def text(t, cm, tm, font, size):
+    def text(t: str, cm: list[float], tm: list[float], font: object, size: float | None) -> None:
         if not t.strip():
             return
         size_pt = (size or 0) * math.hypot(tm[0], tm[1]) * math.hypot(cm[0], cm[1])

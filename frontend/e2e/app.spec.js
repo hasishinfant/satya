@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 
 let errors
@@ -114,4 +115,12 @@ test('the paper portfolio still loads after more than 30 stocks have been analys
   const answer = page.waitForResponse((r) => r.url().endsWith('/api/portfolio'))
   await page.reload()
   expect((await answer).status()).toBe(200)
+})
+
+test('no serious or critical accessibility issues (axe-core, WCAG 2.1 AA)', async ({ page }) => {
+  await page.goto('/?t=RELIANCE')
+  await expect(page.locator('.flow-panel:not(.is-live)')).toBeVisible()  // the finished result, not a loading state
+  const { violations } = await new AxeBuilder({ page }).options({ preload: false }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  const serious = violations.filter((v) => ['serious', 'critical'].includes(v.impact))
+  expect(serious.map((v) => `${v.id}: ${v.help} ${v.nodes.map((n) => n.html.slice(0, 160)).join(" | ")}`)).toEqual([])
 })

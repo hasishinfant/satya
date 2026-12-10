@@ -182,7 +182,7 @@ export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = nul
 
   const describe = (n) => {
     const ids = [...n.ids]
-    return `${n.label}: ${ids.length} item${ids.length === 1 ? '' : 's'} (${ids.slice(0, 8).join(', ')}${ids.length > 8 ? '…' : ''})`
+    return `${n.label} ${ids.length} item${ids.length === 1 ? '' : 's'} (${ids.slice(0, 8).join(', ')}${ids.length > 8 ? '…' : ''})`
   }
   const lit = (ids) => focus && [...ids].some((i) => focus.has(i))
 
@@ -254,8 +254,11 @@ export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = nul
                     <path d={`M${n.x + NODE_W + 8.5},${n.y + n.h / 2 - 3.5} l7,7 m0,-7 l-7,7`} />
                   </g>
                 )}
-                <text x={isBlocked ? labelRight + 18 : labelRight} y={n.y + Math.min(n.h / 2, 14) + 4} className="node-label">{n.label}</text>
-                <text x={isBlocked ? labelRight + 18 : labelRight} y={n.y + Math.min(n.h / 2, 14) + 20} className="node-count">{n.ids.size}</text>
+                {/* One <text> with a real space: the visible text reads "Market data 2", matching the aria-label */}
+                <text x={isBlocked ? labelRight + 18 : labelRight} y={n.y + Math.min(n.h / 2, 14) + 4}>
+                  <tspan className="node-label">{n.label}</tspan>{' '}
+                  <tspan className="node-count" x={isBlocked ? labelRight + 18 : labelRight} dy={16}>{n.ids.size}</tspan>
+                </text>
               </g>
             )
           })}

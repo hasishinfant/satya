@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 
-def _load_dotenv():
+def _load_dotenv() -> None:
     """Read backend/.env (git-ignored) for local runs. Real env vars take precedence."""
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
     if not os.path.exists(path):
@@ -62,8 +62,14 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+# Everything a model call can raise: network and HTTP errors, the run's time budget and quota exhaustion
+# (RuntimeError), a missing key (PermissionError, KeyError) and a malformed answer (ValueError, TypeError,
+# AttributeError). Callers catch exactly this and fall back to rule-based output; a real bug still surfaces.
+CALL_ERRORS = (httpx.HTTPError, RuntimeError, OSError, ValueError, KeyError, TypeError, AttributeError)
+
+
 class CostMeter:
-    def __init__(self, budget: float = RUN_BUDGET_SECONDS, start: float | None = None):
+    def __init__(self, budget: float = RUN_BUDGET_SECONDS, start: float | None = None) -> None:
         self.deadline = (start or time.time()) + budget
         self.calls = 0
         self.tokens_in = 0
@@ -83,11 +89,11 @@ class CostMeter:
             raise BudgetExceeded("LLM time budget for this run used up (rate limits); using rule-based fallback")
         return left
 
-    def add(self, model, usage, seconds):
+    def add(self, model: str, usage: dict, seconds: float) -> None:
         with self._lock:
             self._add(model, usage, seconds)
 
-    def _add(self, model, usage, seconds):
+    def _add(self, model: str, usage: dict, seconds: float) -> None:
         tin = usage.get("prompt_tokens", 0)
         tout = usage.get("completion_tokens", 0)
         pin, pout = PRICES.get(model, (0.59, 0.79))
@@ -97,7 +103,7 @@ class CostMeter:
         self.usd += tin / 1e6 * pin + tout / 1e6 * pout
         self.seconds += seconds
 
-    def as_dict(self):
+    def as_dict(self) -> dict[str, float]:
         return {
             "llm_calls": self.calls,
             "tokens_in": self.tokens_in,
@@ -125,8 +131,8 @@ def _usable(model: str) -> bool:
     return _EXHAUSTED.get(model, 0) <= time.time()
 
 
-def _body(model, system, user, temperature):
-    body = {
+def _body(model: str, system: str, user: str, temperature: float) -> dict[str, Any]:
+    body: dict[str, Any] = {
         "model": model,
         "temperature": temperature,
         "response_format": {"type": "json_object"},
@@ -178,6 +184,33 @@ def _attempt(model: str, system: str, user: str, temperature: float, meter: Cost
         return "json", f"{model}: {e}"
 
 
+def _try_model(m: str, system: str, user: str, temperature: float,
+               meter: CostMeter) -> tuple[dict | None, str | None, float | None]:
+    """Up to two attempts on one model. Returns (answer, last error, rate-limit wait in seconds or None)."""
+    temp, err, wait = temperature, None, None
+    for attempt in range(2):
+        meter.check()
+        kind, val = _attempt(m, system, user, temp, meter)
+        if kind == "ok":
+            return val, None, None
+        if kind == "rate":
+            err = f"{m} rate limited"
+            if val > EXHAUSTED_AFTER:  # daily quota spent: skip this model until it resets
+                _EXHAUSTED[m] = time.time() + val
+                break
+            wait = val if wait is None else min(wait, val)
+            if val <= 4 and attempt == 0 and meter.remaining() > val + 6:
+                time.sleep(max(val, 1))
+                continue
+            break
+        err = val
+        if kind == "next":
+            break
+        temp = 0.0 if kind == "json" else temp
+        time.sleep(0.5 if kind == "retry" else 0)
+    return None, err, wait
+
+
 def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temperature: float = 0.2,
               model: str | None = None) -> dict:
     """Call Groq and return a JSON object (with "_model" = the model that answered).
@@ -191,27 +224,12 @@ def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temper
         raise BudgetExceeded("every model's free-tier quota is used up for now; using rule-based fallback")
     last_err, min_wait = None, None
     for m in chain:
-        temp = temperature
-        for attempt in range(2):
-            meter.check()
-            kind, val = _attempt(m, system, user, temp, meter)
-            if kind == "ok":
-                return val
-            if kind == "rate":
-                last_err = f"{m} rate limited"
-                if val > EXHAUSTED_AFTER:
-                    _EXHAUSTED[m] = time.time() + val
-                    break
-                min_wait = val if min_wait is None else min(min_wait, val)
-                if val <= 4 and attempt == 0 and meter.remaining() > val + 6:
-                    time.sleep(max(val, 1))
-                    continue
-                break
-            last_err = val
-            if kind == "next":
-                break
-            temp = 0.0 if kind == "json" else temp
-            time.sleep(0.5 if kind == "retry" else 0)
+        answer, err, wait = _try_model(m, system, user, temperature, meter)
+        if answer is not None:
+            return answer
+        last_err = err
+        if wait is not None:
+            min_wait = wait if min_wait is None else min(min_wait, wait)
     # Everything was rate limited: wait out the shortest limit once, if the run's budget allows it.
     retry = next((m for m in chain if _usable(m)), None)
     if retry and min_wait is not None and meter.remaining() > min(min_wait, 25) + 8:

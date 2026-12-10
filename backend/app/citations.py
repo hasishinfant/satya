@@ -18,7 +18,7 @@ def _numbers(s: str) -> set[str]:
     return {n.replace(",", "") for n in NUM.findall(s)}
 
 
-def locate(quote: str, text: str):
+def locate(quote: str, text: str) -> tuple[str, int, int] | None:
     """Return (match_type, start, end) of quote inside text, or None."""
     q, t = _norm(quote).rstrip(" .,;:"), _norm(text)
     if len(q) < 12:
@@ -37,7 +37,7 @@ def locate(quote: str, text: str):
     return None
 
 
-def locate_elided(quote: str, text: str):
+def locate_elided(quote: str, text: str) -> tuple[str, int, int] | None:
     """Quotes like 'A ... B' are valid only if every fragment appears in the source, in order."""
     parts = [p.strip() for p in re.split(r"\.\.\.|…", quote) if len(p.strip()) >= 8]
     if len(parts) < 2:

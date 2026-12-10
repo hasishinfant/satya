@@ -63,9 +63,49 @@ Each step streams to the browser as it finishes. Only accepted evidence ever ent
 | Hard to fool | 23 red-team attacks (leetspeak, Cyrillic, base64, Tamil, hidden PDF text, fake JSON output), all caught. Zero false alarms on 877 real news items. |
 | Catches hallucinations | On a live run the Bull claimed "coal-to-gas projects"; the source said biogas. The claim was dropped. |
 | Holds up under judging | Shared first look is CDN-cached (0.4 s on a hit). Every run finishes within 60 s on Groq's free tier, falling back to rule-based picks if the models are busy. |
-| Tested code | 112 pytest, 81 Vitest and 10 Playwright tests, plus ruff, pyright and ESLint in CI on every push. axe-core: no serious issues. |
+| Tested code | 112 pytest, 81 Vitest and 11 Playwright tests (one runs axe-core for WCAG 2.1 AA), plus ruff, pyright and ESLint in CI on every push. |
 
 **Risk:** ≤10% per stock, ≤30% per sector, ≤15% volatility, 8% stops, VaR / ES in ₹, and stress tests for an RBI hike, NIFTY −10% and a sector crash.
+
+## Problem statement, requirement by requirement
+
+| # | Requirement | How Satya meets it | Code |
+|---|---|---|---|
+| 1 | **Researches** | Live NSE prices, NIFTY 50, fundamentals, quarterly results, Yahoo and Google News headlines, plus the user's own news and PDFs. Each item becomes a citable evidence chunk with source, link, tier and time. | `backend/app/data.py` |
+| 2 | **Debates** | Bull, Bear and Skeptic argue in parallel on three different model families, using accepted evidence only. A Judge weighs the arguments that survived citation checks. | `agents.debate`, `agents.judge` |
+| 3 | **Commits to a forecast** | "62% probability that RELIANCE beats the NIFTY 50 over the next 4 weeks": half judge, half a statistical prior, with a likely range, three scenarios and the prior's held-out track record. | `agents.finalize_probability`, `scenarios.py`, `backtest.py` |
+| 4 | **Cites everything** | Every claim carries an evidence ID and a verbatim quote. Code checks the quote and every number, and a second model checks that the source supports the claim. Failures are dropped and shown. | `citations.py`, `agents.support_check` |
+| 5 | **Rejects manipulation** | Prompt injection (regex in 3 languages plus Prompt Guard 2), hidden PDF/HTML text, unconfirmed rumours, pump language and coordinated posts are blocked before any model sees them. | `gatekeeper.py`, `pdftext.py` |
+| 6 | **Manages risk** | Position sizing with per-stock, sector and volatility caps, correlation-aware sizing, stops, VaR / ES and stress tests. Cash is held unless the backtest shows an edge. | `risk.py` |
+| 7 | **Explains simply** | An 80–130 word summary in English and Hindi with read-aloud, a jargon list, and "what changed" after every re-run. | `agents.explain`, `agents.change_explanation`, `panels.jsx` |
+| 8 | **Stays within guardrails** | Promised-return and buy/sell language is rewritten, a disclaimer is attached to every result, and trades are paper only. | `agents.guard`, `agents.DISCLAIMER` |
+
+## Evaluation criteria, with evidence
+
+| Criterion | Evidence in this repository |
+|---|---|
+| **Code quality** | Type hints on every function and a McCabe complexity limit of 10, enforced by ruff (`ANN`, `C90`), with bugbear, bandit, pyupgrade and import order. Blind `except Exception` is banned unless it re-raises or logs the traceback (`BLE`), and model-call failures are caught as one named tuple (`llm.CALL_ERRORS`). `pyright` in standard mode and ESLint run too, all in CI. One module per pipeline step; tunable numbers are named constants. |
+| **Security** | Threat model in [`SECURITY.md`](SECURITY.md): two-layer injection screening, hidden-text extraction, corroboration rules, domain-only trust for user links, HMAC-signed run memos, `defusedxml`, streamed upload caps, strict CSP and headers, rate limits, and no secrets in the browser. |
+| **Efficiency** | Measured below. One pooled HTTP client for every call. Market data (5 sources) and the three debaters run in parallel. Results are cached: research for 10 min; the debate is reused when the evidence fingerprint is unchanged; prompt-guard and citation-support verdicts too. The shared first look is CDN-cached for 15 min. Hashed assets are `immutable`, panels are code-split, and yfinance is imported lazily. Output tokens are capped, and models whose quota is spent are skipped instead of retried. |
+| **Testing** | 112 pytest (API, defences, scenarios), 81 Vitest, and 11 Playwright tests that drive the real app, including an axe-core accessibility check. All run offline with fake market data and no API key. |
+| **Accessibility** | See [`ACCESSIBILITY.md`](ACCESSIBILITY.md): axe-core WCAG 2.1 AA check in CI, English and Hindi with read-aloud, keyboard-operable flow diagram, screen-reader table for the diagram, live regions, reduced motion, never colour alone. |
+| **Problem statement alignment** | All eight requirements above, plus the live Market Shock test: a real RBI hike reprices rate-sensitive sectors, while fake shocks and poisoned documents move nothing. |
+
+### Measured performance
+
+Time spent in Satya's own code, offline, on an Apple-silicon laptop. Reproduce with `python backend/tests/bench.py`. Model calls and the market download are excluded, because they depend on Groq and Yahoo rather than on this code.
+
+| Step | Time |
+|---|---|
+| Full pipeline, no user news | 1.9 ms |
+| Full pipeline, 50 user news items (the maximum) | 8.1 ms |
+| Gatekeeper screen, 50 items | 4.3 ms |
+| Citation check, 50 claims | 1.0 ms |
+| Portfolio, VaR and five stress tests, 10 positions | 4.2 ms |
+| API cold start (import) | 0.7 s |
+| JavaScript bundle (gzip) | 62 kB first load; result panels load on demand (1–1.5 kB each) |
+
+End to end on the live site, a cached first look returns in 0.4 s, and an uncached run finishes within the 60 s budget. Most of that time is waiting on the models.
 
 ## Stack
 

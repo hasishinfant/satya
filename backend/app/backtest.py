@@ -32,6 +32,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 
 from . import agents, data
 from .main import UNIVERSE
@@ -112,7 +113,7 @@ def strategy(df: pd.DataFrame) -> dict:
     }
 
 
-def _brier(p, y) -> float:
+def _brier(p: ArrayLike, y: ArrayLike) -> float:
     return float(np.mean((np.asarray(p) - np.asarray(y)) ** 2))
 
 

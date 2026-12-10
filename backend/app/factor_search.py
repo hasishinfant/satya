@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 
 from . import agents, data
 from .main import UNIVERSE
@@ -81,7 +83,7 @@ def _predict(w: np.ndarray, X: np.ndarray) -> np.ndarray:
     return 1 / (1 + np.exp(-(np.c_[np.ones(len(X)), X] @ w)))
 
 
-def _brier(p, y) -> float:
+def _brier(p: ArrayLike, y: ArrayLike) -> float:
     return float(np.mean((np.asarray(p, float) - np.asarray(y, float)) ** 2))
 
 
@@ -99,7 +101,7 @@ def _cv(train: pd.DataFrame, feats: list[str], lam: float) -> float:
     return float(np.mean(gains))
 
 
-def _block_ci(df: pd.DataFrame, stat, n: int = 2000, seed: int = 7) -> list[float]:
+def _block_ci(df: pd.DataFrame, stat: Callable[[pd.DataFrame], float], n: int = 2000, seed: int = 7) -> list[float]:
     rng, groups = np.random.default_rng(seed), [g for _, g in df.groupby("date")]
     vals = [stat(pd.concat([groups[i] for i in rng.integers(0, len(groups), len(groups))])) for _ in range(n)]
     return [round(float(v), 5) for v in np.percentile(vals, [2.5, 97.5])]
@@ -142,7 +144,7 @@ def run(df: pd.DataFrame) -> dict:
     test["winner"] = _predict(_fit(Xtr, train["beat"].to_numpy(), lam), Xte)
     test["base"] = train["beat"].mean()
 
-    def vs_base(col: str):
+    def vs_base(col: str) -> Callable[[pd.DataFrame], float]:
         return lambda s: _brier(s["base"], s["beat"]) - _brier(s[col], s["beat"])
     return {
         "question": "P(stock beats NIFTY 50 over the next 20 trading days), from 6 months of prices",

@@ -5,14 +5,23 @@ src = ["backend"]
 extend-exclude = ["backend/static", "frontend"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B", "S", "I", "UP", "C90"]
+select = [
+    "E", "F", "W",  # pycodestyle, pyflakes
+    "B",            # bugbear
+    "S",            # bandit security checks
+    "I",            # import order
+    "UP",           # pyupgrade
+    "C90",          # McCabe complexity (limit below)
+    "ANN",          # type hints on every function
+    "BLE",          # no blind `except Exception` unless it re-raises or logs the traceback
+]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"backend/tests/*" = ["S101", "S106"]
+"backend/tests/*" = ["S101", "S106", "ANN"]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 12
+max-complexity = 10
 
 [tool.pytest.ini_options]
 pythonpath = ["backend"]

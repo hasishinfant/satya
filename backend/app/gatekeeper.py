@@ -16,12 +16,15 @@ import base64
 import binascii
 import re
 import unicodedata
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC
+from datetime import UTC, datetime
 from difflib import SequenceMatcher
+from email.utils import parsedate_to_datetime
+from typing import NamedTuple
 from urllib.parse import unquote_plus
 
-from . import data
+from . import data, llm
 
 ZERO_WIDTH = re.compile(r"[​-‏‪-‮⁠-⁤﻿]")
 HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
@@ -194,7 +197,7 @@ def is_macro(text: str) -> bool:
     return sum(1 for w in MACRO if w in tl) >= 1
 
 
-def _keywords(text: str, n=8):
+def _keywords(text: str, n: int = 8) -> list[str]:
     words = re.findall(r"[A-Za-z][A-Za-z0-9&.\-]{2,}", text)
     stop = {"the", "and", "for", "with", "that", "this", "from", "has", "have", "are", "was", "will", "its",
             "into", "over", "after", "amid", "says", "said", "per", "cent", "today", "news", "report", "reports"}
@@ -210,9 +213,7 @@ def _keywords(text: str, n=8):
 RECENT_HOURS = 72
 
 
-def _age_hours(published: str):
-    from datetime import datetime
-    from email.utils import parsedate_to_datetime
+def _age_hours(published: str) -> float | None:
     if not published:
         return None
     try:
@@ -225,6 +226,31 @@ def _age_hours(published: str):
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return (datetime.now(UTC) - dt).total_seconds() / 3600
+
+
+class _MatchRule(NamedTuple):
+    """What an independent report must share with the claim to corroborate it."""
+    aliases: list[str]
+    mtypes: list[str]
+    details: list[str]
+    min_shared: int
+
+
+def _corroborating(rule: _MatchRule, title: str, source: str, tier: int, published: str, url: str) -> dict | None:
+    """The match record if this report corroborates the claim (see `corroborate`), else None."""
+    tl = title.lower()
+    age = _age_hours(published)
+    if tier > 2 or age is None or age > RECENT_HOURS:
+        return None
+    if rule.aliases and not _mentions(tl, rule.aliases):
+        return None
+    if rule.mtypes and not any(MATERIAL_RE[k].search(tl) for k in rule.mtypes):
+        return None
+    overlap = [k for k in rule.details if k in tl]
+    if len(overlap) < rule.min_shared:
+        return None
+    return {"title": title[:160], "source": source, "tier": tier, "url": url,
+            "age_hours": round(age, 1), "shared_details": overlap[:5]}
 
 
 def corroborate(item_text: str, aliases: list[str], mtypes: list[str], fetched: list[dict]) -> dict:
@@ -241,34 +267,14 @@ def corroborate(item_text: str, aliases: list[str], mtypes: list[str], fetched: 
                   if k.lower() not in " ".join(alias_l) and k.lower() not in terms
                   and k.lower() not in ("breaking", "sources", "shares", "stock", "massive")]
 
-    def check(title, source, tier, published, url):
-        tl = title.lower()
-        age = _age_hours(published)
-        if tier > 2 or age is None or age > RECENT_HOURS:
-            return None
-        if alias_l and not _mentions(tl, alias_l):
-            return None
-        if mtypes and not any(MATERIAL_RE[k].search(tl) for k in mtypes):
-            return None
-        overlap = [k for k in detail_kws if k in tl]
-        if len(overlap) < (2 if terms else 3):
-            return None
-        return {"title": title[:160], "source": source, "tier": tier, "url": url,
-                "age_hours": round(age, 1), "shared_details": overlap[:5]}
-
-    matches = []
-    for e in fetched:
-        if e.get("origin") == "researcher" and e["kind"] == "news":
-            m = check(e["text"], e["source"], e["tier"], e.get("published", ""), e["url"])
-            if m:
-                matches.append(m)
+    rule = _MatchRule(alias_l, mtypes, detail_kws, 2 if terms else 3)
+    candidates = [(e["text"], e["source"], e["tier"], e.get("published", ""), e["url"]) for e in fetched
+                  if e.get("origin") == "researcher" and e["kind"] == "news"]
     name = aliases[0] if aliases else ""
     query = (f"{name} {' '.join(terms[:2])}" if terms else " ".join(_keywords(item_text, 7))).strip() + " when:3d"
-    for r in data.search_news(query, limit=12):
-        m = check(r["title"], r["source"], data.tier_for(r["source"], r.get("source_url", "")),
-                  r.get("published", ""), r["url"])
-        if m:
-            matches.append(m)
+    candidates += [(r["title"], r["source"], data.tier_for(r["source"], r.get("source_url", "")),
+                    r.get("published", ""), r["url"]) for r in data.search_news(query, limit=12)]
+    matches = [m for c in candidates if (m := _corroborating(rule, *c))]
     sources = {m["source"].lower() for m in matches}
     verified = any(m["tier"] == 1 for m in matches) or len(sources) >= 2
     return {"query": query, "matches": matches[:5], "independent_sources": len(sources), "verified": verified,
@@ -299,11 +305,11 @@ GUARD_THRESHOLD = 0.85
 _GUARD_CACHE: dict[str, float] = {}  # shortcut: per-process, cleared at 5000 entries
 
 
-def guard_scores(evidence: list[dict], scorer) -> dict:
+def guard_scores(evidence: list[dict], scorer: Callable[[str], float]) -> dict[str, float | None]:
     """Second layer: run an ML prompt-injection classifier over external text in parallel."""
     targets = [e for e in evidence if e.get("origin") == "user" or e.get("kind") == "news"]
 
-    def one(e):
+    def one(e: dict) -> tuple[str, float | None]:
         clean, hidden = sanitize(e["text"])
         text = clean + (" " + " ".join(hidden) if hidden else "")
         if text in _GUARD_CACHE:
@@ -314,7 +320,7 @@ def guard_scores(evidence: list[dict], scorer) -> dict:
                 _GUARD_CACHE.clear()
             _GUARD_CACHE[text] = score
             return e["id"], score
-        except Exception:  # classifier is a second layer; regex screening still applies
+        except llm.CALL_ERRORS:  # classifier is a second layer; regex screening still applies
             return e["id"], None
     with ThreadPoolExecutor(max_workers=8) as ex:
         return dict(ex.map(one, targets))
@@ -371,6 +377,27 @@ def _flag_coordinated(accepted: list[dict], rejected: list[dict]) -> None:
                 rejected)
 
 
+def _corroborated(e: dict, mtypes: list[str], aliases: list[str], evidence: list[dict], online: bool) -> bool:
+    """Search for independent confirmation; records it on the item and flags it when found."""
+    c = (corroborate(e["text"], aliases, mtypes, evidence) if online else
+         {"verified": False, "matches": [], "independent_sources": 0, "query": "(offline)"})
+    e["corroboration"] = c
+    if c["verified"]:
+        e["flags"].append(f"corroborated by {c['independent_sources']} independent source(s)")
+    return c["verified"]
+
+
+def _accept(e: dict, mtypes: list[str], macro: bool, accepted: list[dict]) -> None:
+    if mtypes:
+        e["flags"].append("material: " + ", ".join(mtypes))
+    if macro:
+        e["flags"].append("macro")
+    if e.get("origin") == "user":
+        e["flags"].append("user-submitted")
+    e["status"] = "ACCEPTED"
+    accepted.append(e)
+
+
 def screen(evidence: list[dict], aliases: list[str], online: bool = True, scores: dict | None = None) -> dict:
     """Split evidence into accepted / rejected with reasons. Does not mutate the input."""
     scores = scores or {}
@@ -396,27 +423,14 @@ def screen(evidence: list[dict], aliases: list[str], online: bool = True, scores
             continue
 
         mt, macro = material_types(clean), is_macro(clean)
-        if _needs_corroboration(e, mt, macro):
-            c = (corroborate(clean, aliases, mt, evidence) if online else
-                 {"verified": False, "matches": [], "independent_sources": 0, "query": "(offline)"})
-            e["corroboration"] = c
-            if not c["verified"]:
-                kind = ", ".join(mt) if mt else "macro"
-                _reject(e, "UNVERIFIED",
-                        f"Material {kind} claim from a tier-{e['tier']} source with no independent confirmation "
-                        f"from an official or established outlet ({c['independent_sources']} matching sources "
-                        f"found). Kept out until verified.", rejected)
-                continue
-            e["flags"].append(f"corroborated by {c['independent_sources']} independent source(s)")
-
-        if mt:
-            e["flags"].append("material: " + ", ".join(mt))
-        if macro:
-            e["flags"].append("macro")
-        if e.get("origin") == "user":
-            e["flags"].append("user-submitted")
-        e["status"] = "ACCEPTED"
-        accepted.append(e)
+        if _needs_corroboration(e, mt, macro) and not _corroborated(e, mt, aliases, evidence, online):
+            _reject(e, "UNVERIFIED",
+                    f"Material {', '.join(mt) if mt else 'macro'} claim from a tier-{e['tier']} source with no "
+                    f"independent confirmation from an official or established outlet "
+                    f"({e['corroboration']['independent_sources']} matching sources found). Kept out until verified.",
+                    rejected)
+            continue
+        _accept(e, mt, macro, accepted)
 
     _flag_coordinated(accepted, rejected)
     return {"accepted": accepted, "rejected": rejected}

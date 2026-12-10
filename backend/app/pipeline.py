@@ -92,10 +92,12 @@ def _new_user_items(items: list[dict], prev: dict | None) -> list[dict]:
     return [e for e in items if e["origin"] == "user" and e["id"] not in seen]
 
 
-def _as_probability(value) -> float | None:
+def _as_probability(value: object) -> float | None:
     try:
-        p = float(value)
-    except (TypeError, ValueError):
+        p = float(value) if isinstance(value, (int, float, str)) else None
+    except ValueError:
+        return None
+    if p is None:
         return None
     return p / 100 if p > 1 else p
 
@@ -119,7 +121,8 @@ def consistency_check(judgement: dict, previous: dict | None, prior: float, prev
             f"({d_prior * 100:+.1f} pp), so the judge's update was rejected and its previous view kept.")
 
 
-def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc, step=lambda *a, **k: None):
+def _debate_and_judge(run: Run, meta: dict, accepted: list[dict], by_id: dict, prior: float, comps: list[dict],
+                      prev: dict | None, new_acc: list[dict], step: Progress) -> tuple:
     """Run (or reuse) the debate and the judge. Returns (debate, verified, dropped, judgement, reused, consistency)."""
     fp = _fingerprint(accepted)
     cached = state.DEBATE_CACHE.get(run.ticker)
@@ -173,7 +176,7 @@ def _forecast(ticker: str, judgement: dict, prior: float, comps: list, stats: di
 Progress = Callable[..., None]
 
 
-def _local_days(ix) -> pd.DatetimeIndex:
+def _local_days(ix: pd.Index) -> pd.DatetimeIndex:
     """Exchange-local calendar days (drops the time zone without shifting the date)."""
     ix = pd.DatetimeIndex(ix)
     return (ix.tz_localize(None) if ix.tz is not None else ix).normalize()
@@ -197,7 +200,7 @@ def _position_returns(res: dict, days: int = 120) -> dict:
 def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None = None,
                  progress: Progress | None = None) -> dict:
     """Full research run. `progress(stage, **details)` is called as each real step finishes (for streaming)."""
-    def step(stage: str, **details) -> None:
+    def step(stage: str, **details: object) -> None:
         if progress:
             progress(stage, **details)
 

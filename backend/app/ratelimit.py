@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 
 
 class RateLimiter:
-    def __init__(self, limit: int, window_seconds: float):
+    def __init__(self, limit: int, window_seconds: float) -> None:
         self.limit = limit
         self.window = window_seconds
         self._hits: dict[str, deque] = defaultdict(deque)
