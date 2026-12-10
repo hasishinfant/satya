@@ -245,6 +245,14 @@ def judge(meta, accepted, verified_args, prior, prior_comps, meter, online, prev
                 "key_drivers": [], "what_would_change_my_mind": [], "confidence_note": "fallback"}
 
 
+def _ignored(n: int) -> str:
+    if n == 0:
+        return "Satya found no rumours, hype or tricks in what it read."
+    if n == 1:
+        return "We ignored 1 item because it looked like a rumour, hype or a trick."
+    return f"We ignored {n} items because they looked like rumours, hype or tricks."
+
+
 def explain(meta, forecast, thesis, rejected, change, meter, online, guard_log):
     rej_txt = "; ".join(f"{r['status']}: {r['text'][:80]}" for r in rejected[:4]) or "none"
     if not online:
@@ -252,7 +260,7 @@ def explain(meta, forecast, thesis, rejected, change, meter, online, guard_log):
         en = (f"Satya thinks {meta['name']} has about a {p:.0%} chance of doing better than the "
               f"NIFTY 50 (India's top-50 stock index) over the next 4 weeks. That means a "
               f"{1 - p:.0%} chance it does worse, so this is far from certain. "
-              f"We ignored {len(rejected)} item(s) that were rumours, hype or suspicious. "
+              f"{_ignored(len(rejected))} "
               f"This is education, not advice.")
         hi = (f"हमारे रिसर्च डेस्क के अनुसार {meta['name']} के अगले 4 हफ्तों में NIFTY 50 से बेहतर करने की संभावना "
               f"लगभग {p:.0%} है। यानी {1 - p:.0%} संभावना है कि यह कमज़ोर रहे, इसलिए यह पक्का नहीं है। "
