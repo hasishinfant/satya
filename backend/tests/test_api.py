@@ -130,7 +130,7 @@ def test_every_shown_claim_is_verified(client):
 
 def test_portfolio_respects_limits(client):
     pos = analyze(client)["position"]
-    pos = {**pos, "prob": 0.75, "direction": "outperform"}  # make it eligible so sizing limits apply
+    pos = {**pos, "prob": 0.75, "direction": "outperform", "edge": True}  # eligible, so sizing limits apply
     p = client.post("/api/portfolio", json={"positions": [pos]}).json()
     assert p["paper_only"] is True
     assert all(pos["weight"] <= p["limits"]["max_position"] + 1e-9 for pos in p["positions"])

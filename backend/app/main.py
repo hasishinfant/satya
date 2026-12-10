@@ -149,6 +149,7 @@ class Position(BaseModel):
     vol: float = Field(ge=0, le=5)
     beta: float = Field(ge=-5, le=5)
     price: float = Field(gt=0)
+    edge: bool = False  # the statistical prior is in a band that beat NIFTY on unseen dates (scenarios.tested_edge)
     returns: list[float] = Field(max_length=300)
     dates: list[Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]] = Field(default_factory=list, max_length=300)
     bench_returns: list[float] = Field(default_factory=list, max_length=300)

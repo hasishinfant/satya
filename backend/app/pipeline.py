@@ -163,6 +163,7 @@ def _forecast(ticker: str, judgement: dict, prior: float, comps: list, stats: di
     p, llm_p, direction = agents.finalize_probability(judgement.get("llm_probability"), prior)
     return {"direction": direction, "probability": p, "horizon": "4 weeks", "benchmark": "NIFTY 50",
             "range": scenarios.probability_range(p),
+            "tested_edge": scenarios.tested_edge(prior),
             "scenarios": scenarios.scenarios(p, (stats or {}).get("tracking_error")),
             "statement": f"{p:.0%} probability that {ticker} beats the NIFTY 50 over the next 4 weeks",
             "llm_probability": llm_p, "statistical_prior": prior, "prior_components": comps,
@@ -272,7 +273,9 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
         "ticker": run.ticker, "run_number": result["run_number"], "forecast": forecast,
         "evidence_ids": [e["id"] for e in evidence], "prior": prior,
         "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis}})
+    edge = forecast["tested_edge"]
     result["position"] = {"ticker": run.ticker, "prob": forecast["probability"], "direction": forecast["direction"],
+                          "edge": bool(edge and edge["edge"] == "up"),
                           "sector": meta["sector"], "vol": stats["vol"],
                           "beta": stats["beta"] if stats["beta"] is not None else 1.0,
                           "price": stats["last"], **_position_returns(res)}

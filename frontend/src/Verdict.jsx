@@ -46,6 +46,7 @@ export function Verdict({ res, onOpen, calib }) {
           <span className="muted"> · from {f.range.based_on.toLocaleString('en-IN')} similar past forecasts</span>
           <span className="sr-only">. {f.range.how}</span></p>
       )}
+      {f.tested_edge && <EdgeNote e={f.tested_edge} prior={f.statistical_prior} />}
       {f.scenarios && (
         <div className="scenarios" role="group" aria-label={`Scenarios over ${f.scenarios.horizon} versus ${f.scenarios.vs}`}>
           {f.scenarios.cases.map((c) => (
@@ -89,3 +90,14 @@ export function Verdict({ res, onOpen, calib }) {
     </>
   )
 }
+
+
+// Has the tested (statistical) half of this forecast beaten NIFTY on unseen dates? Plain words, with the numbers.
+function EdgeNote({ e, prior }) {
+  const band = `${pct(e.band[0])}–${pct(e.band[1])}`
+  const record = `When the statistical model said ${band}, the stock beat NIFTY ${pct(e.observed)} of the time on dates it never saw (${e.n.toLocaleString('en-IN')} forecasts, 95% interval ${pct(e.interval[0])}–${pct(e.interval[1])}).`
+  return e.edge === 'up'
+    ? <div className="edge-note edge-up"><Icon name="checkCircle" /><div><b>Tested edge</b><span>{record} The statistical model says {pct(prior)} here, so the paper portfolio may bet on it.</span></div></div>
+    : <div className="edge-note"><Icon name="scale" /><div><b>No tested edge: read this as a coin flip</b><span>{record} Satya will not bet on it.</span></div></div>
+}
+

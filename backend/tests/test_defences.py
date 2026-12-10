@@ -67,7 +67,7 @@ def test_citation_verifier_drops_fabricated_quotes():
 def test_risk_limits_respected():
     idx = pd.date_range("2026-06-01", periods=120)
     rng = np.random.default_rng(0)
-    inputs = {f"S{i}.NS": {"prob": 0.7, "direction": "outperform", "sector": "Financial Services" if i < 5 else "Technology",
+    inputs = {f"S{i}.NS": {"prob": 0.7, "edge": True, "direction": "outperform", "sector": "Financial Services" if i < 5 else "Technology",
                            "vol": 0.25, "beta": 1.0, "returns": pd.Series(rng.normal(0, 0.015, 120), index=idx), "price": 100.0}
               for i in range(8)}
     p = risk.build(inputs)
@@ -257,7 +257,7 @@ def test_malformed_debate_output_is_not_scored_as_claims():
 # --- risk engine: correlation, volatility budget, VaR / expected shortfall ----------------------------------
 def _book(rets: dict[str, np.ndarray], prob=0.7, vol=0.25):
     idx = pd.bdate_range("2026-06-01", periods=len(next(iter(rets.values()))))
-    return {t: {"prob": prob, "direction": "outperform", "sector": f"Sector{i}", "vol": vol, "beta": 1.0,
+    return {t: {"prob": prob, "edge": True, "direction": "outperform", "sector": f"Sector{i}", "vol": vol, "beta": 1.0,
                 "price": 100.0, "returns": pd.Series(r, index=idx)} for i, (t, r) in enumerate(rets.items())}
 
 
@@ -327,3 +327,23 @@ def test_small_edges_get_small_positions_and_no_edge_stays_in_cash():
     pos = {p["ticker"]: p for p in risk.build(book)["positions"]}
     assert 0 < pos["A"]["weight"] < pos["B"]["weight"] <= risk.LIMITS["max_position"]
     assert pos["C"]["weight"] == 0 and "cash" in pos["C"]["why_not"]
+
+
+def test_no_bet_without_a_tested_edge():
+    rng = np.random.default_rng(5)
+    book = _book({"A": rng.normal(0, 0.01, 120), "B": rng.normal(0, 0.01, 120)})
+    book["A"]["prob"] = book["B"]["prob"] = 0.60
+    book["B"]["edge"] = False  # the Judge is keen, but the statistical part sits in a band with no record
+    pos = {p["ticker"]: p for p in risk.build(book)["positions"]}
+    assert pos["A"]["weight"] > 0
+    assert pos["B"]["weight"] == 0 and "no tested edge" in pos["B"]["why_not"]
+
+
+def test_only_a_band_that_beat_nifty_on_unseen_dates_counts_as_an_edge():
+    from app import scenarios
+    strong, middle = scenarios.tested_edge(0.56), scenarios.tested_edge(0.52)
+    assert strong["edge"] == "up" and strong["interval"][0] > 0.5
+    assert middle["edge"] == "none" and middle["interval"][0] < 0.5 < middle["interval"][1]
+    # overlapping 4-week windows are counted once: the interval is wider than naive counting would give
+    lo, hi = scenarios._wilson(middle["observed"] * middle["n"], middle["n"])
+    assert middle["interval"][1] - middle["interval"][0] > 1.9 * (hi - lo)

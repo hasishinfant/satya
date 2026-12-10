@@ -1,0 +1,93 @@
+{
+  "question": "P(stock beats NIFTY 50 over the next 20 trading days), from 6 months of prices",
+  "train": [
+    "2021-06-15",
+    "2024-02-20"
+  ],
+  "test": [
+    "2024-02-27",
+    "2026-11-09"
+  ],
+  "forecasts": {
+    "train": 6535,
+    "test": 6700
+  },
+  "base_rate": {
+    "train": 0.539,
+    "test": 0.502
+  },
+  "candidates": 189,
+  "cv_winner": {
+    "factors": [
+      "prox_hi",
+      "mdd"
+    ],
+    "ridge": 1,
+    "cv_brier_gain": 0.00039
+  },
+  "test_brier": {
+    "base_rate": 0.25134,
+    "always_50": 0.25,
+    "live_prior": 0.2496,
+    "cv_winner": 0.252
+  },
+  "test_gain_vs_base_rate_95ci": {
+    "live_prior": [
+      0.00014,
+      0.00326
+    ],
+    "cv_winner": [
+      -0.00167,
+      0.00031
+    ]
+  },
+  "edge_band_test": {
+    "n": 394,
+    "beat_rate": 0.635
+  },
+  "edge_band_by_year": {
+    "2021": {
+      "n": 83,
+      "beat_rate": 0.542
+    },
+    "2022": {
+      "n": 152,
+      "beat_rate": 0.48
+    },
+    "2023": {
+      "n": 51,
+      "beat_rate": 0.765
+    },
+    "2024": {
+      "n": 158,
+      "beat_rate": 0.589
+    },
+    "2025": {
+      "n": 145,
+      "beat_rate": 0.628
+    },
+    "2026": {
+      "n": 121,
+      "beat_rate": 0.636
+    }
+  },
+  "gated_strategy_test": {
+    "rule": "each week hold, equally weighted, the names whose prior is >= 0.54, else cash; 0.1% cost per unit of turnover",
+    "weeks": 134,
+    "share_invested": 0.851,
+    "avg_names_when_invested": 3.5,
+    "total_return": {
+      "strategy": 0.414,
+      "universe": 0.264,
+      "nifty": 0.144
+    },
+    "weekly_excess_vs_universe_when_invested": 0.00167,
+    "weekly_excess_95ci": [
+      -0.00224,
+      0.00548
+    ],
+    "verdict": "Ahead of both, but holding about 3 names makes it noisy: the interval on the weekly excess includes zero, so this is not proof of skill."
+  },
+  "conclusion": "The model that won inside TRAIN lost to the base rate on TEST: its edge was a 2021-23 regime, and the base rate itself moved (stocks beat NIFTY 54% of the time in TRAIN, 50% in TEST). Satya keeps the simple prior, and bets only in the one band whose record holds on unseen dates.",
+  "generated_at": "2026-12-10T10:35:40+00:00"
+}

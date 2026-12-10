@@ -10,7 +10,7 @@ LIMITS = {
     "max_sector": 0.30,     # 30% per sector
     "max_drawdown": 0.15,   # portfolio drawdown budget (historical simulation)
     "stop_loss": 0.08,      # per-position paper stop-loss
-    "min_prob": 0.51,       # hold only names with some edge: more than 51% to beat NIFTY
+    "min_prob": 0.51,       # more than 51% to beat NIFTY, and the statistical part must have a tested edge
     "target_vol": 0.15,     # annualised volatility budget for the whole paper portfolio
 }
 VAR_LEVEL = 0.95
@@ -66,9 +66,12 @@ def _size(rows: list[dict], notes: list[str]) -> None:
         r["weight"] = min(want, LIMITS["max_position"])
         if want > LIMITS["max_position"]:
             notes.append(f"{r['ticker']}: capped at the {LIMITS['max_position']:.0%} position limit")
-        if not r["eligible"]:
+        if r["prob"] <= LIMITS["min_prob"]:
             r["why_not"] = (f"{r['prob']:.0%} to beat NIFTY is no real edge (entry needs more than "
                             f"{LIMITS['min_prob']:.0%}), so it stays in cash")
+        elif not r["eligible"]:
+            r["why_not"] = ("no tested edge: in the backtest, forecasts like this one beat NIFTY about half the "
+                            "time, so it stays in cash")
 
 
 def _cap_sectors(rows: list[dict], notes: list[str]) -> dict[str, list[dict]]:
@@ -164,7 +167,7 @@ def build(analyses: dict[str, dict], bench: pd.Series | None = None) -> dict:
     """analyses: ticker -> {'prob', 'direction', 'sector', 'vol', 'beta', 'returns' (pd.Series), 'price'}.
     bench: NIFTY 50 daily returns on the same dates, for the replay."""
     rows = [{**a, "ticker": t,
-             "eligible": a["prob"] > LIMITS["min_prob"],
+             "eligible": a["prob"] > LIMITS["min_prob"] and a.get("edge", False),
              "raw": max(a["prob"] - 0.5, 0) / max(a["vol"], 0.05)} for t, a in analyses.items()]
     notes: list[str] = []
     _correlation_penalty(rows, notes)

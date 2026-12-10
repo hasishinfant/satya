@@ -24,3 +24,5 @@ def test_forecast_carries_range_and_scenarios(client):
     f = client.post("/api/analyze", json={"ticker": "TEST"}).json()["forecast"]
     assert f["range"]["low"] <= f["probability"] <= f["range"]["high"]
     assert [c["name"] for c in f["scenarios"]["cases"]] == ["Bear case", "Base case", "Bull case"]
+    assert f["tested_edge"]["edge"] in ("up", "down", "none")
+    assert f["tested_edge"]["band"][0] <= f["statistical_prior"] <= f["tested_edge"]["band"][1]
