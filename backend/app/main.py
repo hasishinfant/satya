@@ -1,4 +1,4 @@
-"""promptwaves research desk API.
+"""Satya API.
 
 Security hardening:
   * static files are served only from inside backend/static (no path traversal)
@@ -28,7 +28,7 @@ from . import agents, llm, risk, state
 from .pipeline import AnalysisError, run_analysis
 from .ratelimit import RateLimiter
 
-app = FastAPI(title="promptwaves research desk", docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
+app = FastAPI(title="Satya", docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
 
 _origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["GET", "POST", "DELETE"],

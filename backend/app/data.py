@@ -296,7 +296,7 @@ def research(ticker: str) -> dict:
                tier=tier_for(n["source"], n.get("source_url") or n["url"]), published=n.get("published"))
     titles = [n["title"] for n in headlines]
     pos, neg = headline_sentiment(titles)
-    ev.add("sentiment", "promptwaves headline sentiment (computed)", "",
+    ev.add("sentiment", "Headline sentiment (computed)", "",
            f"Across {len(titles)} recent headlines about {short}, {pos} read as positive, {neg} as negative "
            f"and {len(titles) - pos - neg} as neutral by keyword scoring.", tier=1)
 

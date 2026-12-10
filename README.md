@@ -1,13 +1,13 @@
-# promptwaves · AI research desk
+# Satya
 
-**Signal in the noise.** A multi-agent AI research desk for Indian stocks that is right, sourced and hard to fool.
+**Satya** (सत्य, "truth") is a multi-agent AI research tool for Indian stocks that is right, sourced and hard to fool.
 Built for the *promptwaves* hackathon by jsmyn.labs (9–10 Dec 2026).
 
 > ⚠️ **Educational research only, not investment advice.** Forecasts are probabilities, not promises. Paper trading only: the app never places real orders or connects to a broker.
 
 ## What it does
 
-Pick an NSE stock. The desk:
+Pick an NSE stock. Satya:
 
 | # | Requirement | How it's done |
 |---|---|---|
@@ -112,4 +112,4 @@ Every evidence item in the UI links to its original source.
 
 ## Disclaimer
 
-promptwaves is an educational research tool. It does not provide investment advice, does not promise returns, and only simulates paper trades. Markets are risky and you can lose money. Consult a SEBI-registered investment adviser before investing.
+Satya is an educational research tool. It does not provide investment advice, does not promise returns, and only simulates paper trades. Markets are risky and you can lose money. Consult a SEBI-registered investment adviser before investing.

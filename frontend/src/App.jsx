@@ -142,7 +142,7 @@ function FeedPanel({ ticker, onChange, feed }) {
   }
   return (
     <section className="card feed">
-      <h3>News feed <span className="muted small">judges: add anything, then re-run</span></h3>
+      <h3>News feed <span className="muted small">add any news, then re-run</span></h3>
       <form onSubmit={submit} className="stack">
         <label className="sr-only" htmlFor="feed-title">Headline</label>
         <input id="feed-title" required maxLength={300} placeholder="Headline" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />
@@ -170,7 +170,7 @@ function FeedPanel({ ticker, onChange, feed }) {
       </form>
       {err && <div className="err" role="alert">{err}</div>}
       <div className="samples" role="group" aria-labelledby="shock-label">
-        <span id="shock-label" className="muted small">Market Shock test items:</span>
+        <span id="shock-label" className="muted small">Quick tests:</span>
         {samples.map((s) => (
           <button type="button" key={s.label} className="chip" disabled={busy}
             onClick={() => add({ ...s, ticker: s.ticker || ticker })}>{s.label}</button>
@@ -267,14 +267,12 @@ export default function App() {
   const [err, setErr] = useState('')
   const [feed, setFeed] = useState([])
   const [port, setPort] = useState(null)
-  const [health, setHealth] = useState(null)
   const [openId, setOpenId] = useState(null)
 
   const loadFeed = async () => setFeed((await api('/api/feed')).items)
   const loadPort = async () => setPort(await api('/api/portfolio'))
   useEffect(() => {
     api('/api/universe').then((d) => setUniverse(d.tickers)).catch(() => {})
-    api('/api/health').then(setHealth).catch(() => setHealth({ ok: false }))
     loadFeed(); loadPort()
     const t = new URLSearchParams(window.location.search).get('t')
     if (t) { setInput(t); run(t) }
@@ -305,11 +303,7 @@ export default function App() {
     <div className="app">
       <a className="skip" href="#results">Skip to results</a>
       <header>
-        <div className="brand"><span className="logo" aria-hidden="true">〰</span> promptwaves <span className="muted">research desk</span></div>
-        <div className="row gap small">
-          {health && <span className={'pill ' + (health.llm === 'groq' ? 'ok' : 'warn')}>{health.llm === 'groq' ? 'LLM agents: Groq' : 'Offline mode'}</span>}
-          <span className="pill">Paper trading only</span>
-        </div>
+        <div className="brand">Satya</div>
       </header>
       <div className="disclaimer" role="note"><span aria-hidden="true">⚠️ </span>Educational research, not investment advice. Probabilities are not promises. No real trades are placed.</div>
 
@@ -329,7 +323,7 @@ export default function App() {
           </section>
           <FeedPanel ticker={ticker} feed={feed} onChange={loadFeed} />
           <section className="card how">
-            <h3>How the desk works</h3>
+            <h3>How Satya works</h3>
             <ol>
               <li><b>Researcher</b> pulls live NSE prices, fundamentals, quarterly results and news.</li>
               <li><b>Gatekeeper</b> (code, not AI) quarantines hidden instructions, flags hype and blocks unverified claims.</li>
@@ -398,7 +392,7 @@ export default function App() {
               <section className="debate">
                 {['bull', 'bear', 'skeptic'].map((r) => (
                   <div key={r} className={'card agent ' + r}>
-                    <h3><span aria-hidden="true">{r === 'bull' ? '🐂 ' : r === 'bear' ? '🐻 ' : '🔍 '}</span>{r === 'bull' ? 'Bull' : r === 'bear' ? 'Bear' : 'Skeptic'} {res.debate[r].model && <span className="muted small model">{res.debate[r].model}</span>}</h3>
+                    <h3><span aria-hidden="true">{r === 'bull' ? '🐂 ' : r === 'bear' ? '🐻 ' : '🔍 '}</span>{r === 'bull' ? 'Bull' : r === 'bear' ? 'Bear' : 'Skeptic'}</h3>
                     {res.debate[r].error && <div className="err small">{res.debate[r].error}</div>}
                     <ul className="claims">{res.debate[r].arguments.map((c, i) => <Claim key={i} c={c} onOpen={open} />)}</ul>
                     {res.debate[r].arguments.length === 0 && <p className="muted small">No verified arguments.</p>}
@@ -439,7 +433,7 @@ export default function App() {
 
           {res && (
             <section className="card eng muted small">
-              Run #{res.run_number} · {res.mode} {res.models && `· judge ${res.models.judge} · explainer ${res.models.explainer} · injection classifier ${res.models.injection_classifier}`} · {res.cost.llm_calls} LLM calls · {res.cost.tokens_in + res.cost.tokens_out} tokens · ~${res.cost.est_cost_usd} · {res.cost.total_seconds}s{res.cost.reused_debate && ' · no new evidence since last run, so the debate was reused (no extra LLM cost)'}
+              Run #{res.run_number} · {res.cost.total_seconds}s · ~${res.cost.est_cost_usd}{res.cost.reused_debate && ' · nothing new since the last run, so the previous debate was reused'}
               {res.guardrails.rewrites.length > 0 && <> · guardrail rewrites: {res.guardrails.rewrites.join(', ')}</>}
             </section>
           )}

@@ -23,9 +23,7 @@ h4 { margin: 16px 0 8px; font-size: 13px; color: var(--muted); text-transform: u
 .pos, .outperform { color: var(--green); } .neg, .underperform { color: var(--red); } .neutral { color: var(--amber); }
 
 header { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--line); }
-.brand { font-weight: 700; font-size: 18px; } .logo { color: var(--accent); }
-.pill { border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; }
-.pill.ok { border-color: #1f5f48; color: var(--green); } .pill.warn { border-color: #6b5413; color: var(--amber); }
+.brand { font-weight: 700; font-size: 20px; letter-spacing: .01em; }
 .disclaimer { background: #1c1606; color: #f5d27a; font-size: 13px; padding: 7px 24px; border-bottom: 1px solid #3a2e0b; }
 
 main { display: grid; grid-template-columns: 380px 1fr; gap: 18px; padding: 18px 24px 40px; max-width: 1500px; margin: 0 auto; }
@@ -107,7 +105,6 @@ footer { text-align: center; padding: 10px; }
 .row input { min-width: 0; flex: 1; }
 .row button, .row label { white-space: nowrap; flex-shrink: 0; }
 aside .card { min-width: 0; }
-.model { font-weight: 400; font-family: "JetBrains Mono", monospace; font-size: 11px; margin-left: 6px; }
 
 /* Accessibility */
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

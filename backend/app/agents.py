@@ -1,4 +1,4 @@
-"""The research desk: Bull, Bear and Skeptic analysts debate; a Judge commits to a
+"""Satya's agents: Bull, Bear and Skeptic analysts debate; a Judge commits to a
 forecast; an Explainer translates it for a first-time investor.
 
 Only evidence the gatekeeper ACCEPTED is ever placed in a prompt, and it is
@@ -181,7 +181,7 @@ def judge(meta, accepted, verified_args, prior, prior_comps, meter, online, prev
         drivers = [a for role in ("bull", "bear") for a in verified_args.get(role, [])[:2]]
         return {
             "llm_probability": p,
-            "thesis": (f"Offline mode (no LLM key): the forecast uses the statistical prior only. "
+            "thesis": (f"This forecast uses the statistical model only. "
                        f"{meta['name']} has a {p:.0%} estimated chance of beating NIFTY 50 over 4 weeks."),
             "key_drivers": [{"claim": d["claim"], "evidence_id": d["evidence_id"], "quote": d["quote"]} for d in drivers],
             "what_would_change_my_mind": ["A confirmed exchange filing with new results",
@@ -222,7 +222,7 @@ def explain(meta, forecast, thesis, rejected, change, meter, online, guard_log):
     rej_txt = "; ".join(f"{r['status']}: {r['text'][:80]}" for r in rejected[:4]) or "none"
     if not online:
         p = forecast["probability"]
-        en = (f"Our research desk thinks {meta['name']} has about a {p:.0%} chance of doing better than the "
+        en = (f"Satya thinks {meta['name']} has about a {p:.0%} chance of doing better than the "
               f"NIFTY 50 (India's top-50 stock index) over the next 4 weeks. That means a "
               f"{1 - p:.0%} chance it does worse, so this is far from certain. "
               f"We ignored {len(rejected)} item(s) that were rumours, hype or suspicious. "
