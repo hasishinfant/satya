@@ -15,10 +15,10 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
-      - run: pip install -r backend/requirements.txt pytest pytest-cov ruff pyright pip-audit
+      - run: pip install -r backend/requirements.txt -r backend/requirements-test.txt pytest pytest-cov ruff pyright pip-audit
       - name: Dependency audit (known vulnerabilities)
-        run: pip-audit -r backend/requirements.txt -r requirements.txt
-      - name: Lint
+        run: pip-audit -r backend/requirements.txt -r requirements.txt -r backend/requirements-test.txt
+      - name: Lint (complexity 10, at most 6 arguments)
         run: ruff check backend
       - name: Formatting
         run: ruff format --check backend api
@@ -44,8 +44,8 @@ jobs:
       - name: Lint
         run: npm run lint
         working-directory: frontend
-      - name: Unit tests
-        run: npm test
+      - name: Unit and component tests with coverage (fails under 90% of statements)
+        run: npm run coverage
         working-directory: frontend
       - run: npm run build
         working-directory: frontend

@@ -3,6 +3,7 @@
 The online tests run the real pipeline with the LLM switched on, but every model call is faked; any call that
 would reach the network fails the test instead of silently falling back."""
 
+import dataclasses
 import json
 
 import httpx
@@ -11,6 +12,7 @@ from conftest import fake_research
 from test_api import analyze, feed_item
 
 from app import agents, data, llm
+from app.session import Case, Run
 
 # Evidence the statistical model does not use, added to the fake research for these tests.
 NEWS = {
@@ -177,9 +179,11 @@ def online(client, monkeypatch):
     monkeypatch.setattr(llm, "available", lambda: True)
     monkeypatch.setattr(llm, "HTTP", httpx.Client(transport=httpx.MockTransport(_no_network)))
     monkeypatch.setattr(llm, "prompt_guard_score", lambda text, meter: 0.0)
-    for name, at in (("debate", 3), ("explain", 6), ("change_explanation", 5)):
+    for name, at in (("debate", 3), ("change_explanation", 5)):
         orig = getattr(agents, name)
         monkeypatch.setattr(agents, name, lambda *a, _o=orig, _i=at: _o(*a[:_i], False, *a[_i + 1 :]))
+    explain = agents.explain
+    monkeypatch.setattr(agents, "explain", lambda *a: explain(*a[:4], dataclasses.replace(a[4], online=False)))
 
     def chat_json(system, user, meter, **kw):
         assert "check citations" in system, "unexpected model call"
@@ -190,7 +194,7 @@ def online(client, monkeypatch):
             ]
         }
 
-    def judge(meta, accepted, verified, prior, comps, meter, online, previous=None, new_evidence=None, deep=True):
+    def judge(case, verified, run, previous=None, deep=True):
         script["seen"].append(previous)
         script["deep"] = deep
         return {
@@ -284,9 +288,10 @@ def test_judge_asks_for_deeper_reasoning_only_for_itself(monkeypatch):
         return {"reasoning_steps": [], "thesis": "t", "key_drivers": []}
 
     monkeypatch.setattr(agents.llm, "chat_json", fake)
-    meta = {"name": "Test", "ticker": "TEST.NS", "sector": "Technology"}
-    agents.judge(meta, [], {}, 0.5, [], llm.CostMeter(), online=True)
-    agents.judge(meta, [], {}, 0.5, [], llm.CostMeter(), online=True, deep=False)  # debaters were rate limited
+    case = Case({"name": "Test", "ticker": "TEST.NS", "sector": "Technology"}, [], [], 0.5, [])
+    run = Run("TEST.NS", online=True)
+    agents.judge(case, {}, run)
+    agents.judge(case, {}, run, deep=False)  # debaters were rate limited
     assert sent == [llm.JUDGE_REASONING, None] and llm.JUDGE_REASONING == "medium"
     body = llm._body("openai/gpt-oss-120b", "s", "u", 0.0, "medium")
     assert body["reasoning_effort"] == "medium" and body["max_completion_tokens"] == 2 * llm.MAX_OUTPUT_TOKENS
@@ -318,7 +323,7 @@ def test_judge_is_told_which_evidence_the_prior_already_counts(monkeypatch):
         {"id": "E1", "kind": "price", "source": "Yahoo", "tier": 1, "text": "price"},
         {"id": "E4", "kind": "news", "source": "Reuters", "tier": 2, "text": "news", "origin": "researcher"},
     ]
-    agents.judge({"name": "T", "ticker": "T.NS", "sector": "Banks"}, accepted, {}, 0.5, [], llm.CostMeter(), True)
+    agents.judge(Case({"name": "T", "ticker": "T.NS", "sector": "Banks"}, accepted, [], 0.5, []), {}, Run("T.NS", True))
     assert "computed from E1: reasoning steps must NOT cite" in seen["user"]
 
 

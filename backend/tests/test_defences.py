@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from app import agents, citations, gatekeeper, risk
+from app.session import Case
 
 
 def ev(i, text, tier=3, origin="user", kind="feed", source="x"):
@@ -528,7 +529,7 @@ def test_the_explainer_and_the_change_note_run_at_the_same_time(monkeypatch):
 
     seen = {}
 
-    def slow_explain(meta, forecast, thesis, rejected, change, *rest):
+    def slow_explain(case, forecast, thesis, change, run):
         seen["told"] = change
         time.sleep(0.3)
         return {"summary_en": "x"}
@@ -543,7 +544,8 @@ def test_the_explainer_and_the_change_note_run_at_the_same_time(monkeypatch):
     prev = {"forecast": {"probability": 0.5, "direction": "neutral"}}
     cur = {"probability": 0.6, "direction": "outperform", "prior_components": []}
     started = time.perf_counter()
-    explanation, change = pipeline._explain_and_change(run, {}, cur, "", [], prev, [], [], "Same evidence.")
+    case = Case({}, [], [], 0.5, [], prev=prev)
+    explanation, change = pipeline._explain_and_change(run, case, cur, "", "Same evidence.")
     assert time.perf_counter() - started < 0.5  # one call's time, not two
     assert change == "Model-written note. Consistency check: Same evidence."
     assert seen["told"].startswith("Forecast moved from 50% to 60%") and seen["told"].endswith("Same evidence.")

@@ -1,0 +1,2 @@
+# Only for the tests: Starlette's TestClient uses httpx2 (from the httpx authors) and warns when it falls back to httpx.
+httpx2==2.18.1

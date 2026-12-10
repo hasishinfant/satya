@@ -14,14 +14,18 @@ select = [
     "C90",          # McCabe complexity (limit below)
     "ANN",          # type hints on every function
     "BLE",          # no blind `except Exception` unless it re-raises or logs the traceback
+    "PLR0913",      # at most 6 arguments; steps share a Run and a Case instead (app/session.py)
 ]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"backend/tests/*" = ["S101", "S106", "ANN"]
+"backend/tests/*" = ["S101", "S106", "ANN", "PLR0913"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
 
 [tool.pytest.ini_options]
 pythonpath = ["backend"]

@@ -354,21 +354,20 @@ def research(ticker: str) -> dict:
         return hit[1]
 
     hist, idx_hist, info, q, news = _fetch(ticker)
-    name = info.get("longName") or info.get("shortName") or ticker
-    sector = info.get("sector") or "Unknown"
+    meta = {
+        "ticker": ticker,
+        "name": info.get("longName") or info.get("shortName") or ticker,
+        "sector": info.get("sector") or "Unknown",
+        "industry": info.get("industry"),
+        "fetched_at": now(),
+    }
     st = _price_stats(hist, idx_hist)
     ev = _Evidence()
-    _market_evidence(ev, ticker, name, sector, st, info, q)
-    _news_evidence(ev, name, news)
+    _market_evidence(ev, meta, st, info, q)
+    _news_evidence(ev, meta["name"], news)
 
     result = {
-        "meta": {
-            "ticker": ticker,
-            "name": name,
-            "sector": sector,
-            "industry": info.get("industry"),
-            "fetched_at": now(),
-        },
+        "meta": meta,
         "stats": {k: v for k, v in st.items() if k not in ("returns", "idx_returns")},
         "returns": st["returns"],
         "idx_returns": st["idx_returns"],
@@ -398,10 +397,9 @@ def _fetch(ticker: str) -> tuple:
     return hist, idx_hist, info, q, news
 
 
-def _market_evidence(
-    ev: "_Evidence", ticker: str, name: str, sector: str, st: dict, info: dict, q: pd.DataFrame | None
-) -> None:
+def _market_evidence(ev: "_Evidence", meta: dict, st: dict, info: dict, q: pd.DataFrame | None) -> None:
     """Tier-1 evidence computed from prices, the index, fundamentals and quarterly results."""
+    ticker, name, sector = meta["ticker"], meta["name"], meta["sector"]
     yurl = f"https://finance.yahoo.com/quote/{ticker}"
     ev.add(
         "price",

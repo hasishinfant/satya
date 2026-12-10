@@ -159,3 +159,18 @@ test('the verdict shows how the forecast was reached, adding up to the final num
   await expect(items.last()).toContainText(final.trim())
   await expect(ladder.getByText('Statistical model', { exact: true })).toBeVisible()
 })
+
+test('the strict CSP blocks nothing the app needs: no inline styles or scripts', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__csp = []
+    document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`))
+  })
+  const res = await page.goto('/?t=RELIANCE')
+  expect(res.headers()['content-security-policy']).not.toContain('unsafe-inline')
+  await expect(page.locator('.flow-panel:not(.is-live)')).toBeVisible()
+  // React's inline style changes: hovering lights a path, and the drawer opens and closes
+  await page.locator('.flow-panel:not(.is-live) .flow .node', { hasText: 'Accepted' }).getByText('Accepted').hover()
+  await page.getByRole('button', { name: /News feed/ }).click()
+  await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => window.__csp)).toEqual([])
+})

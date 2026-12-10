@@ -228,7 +228,7 @@ def _try_model(
     return None, err, wait
 
 
-def chat_json(
+def chat_json(  # noqa: PLR0913 - the one public entry point; every option after `meter` has a default
     system: str,
     user: str,
     meter: CostMeter,

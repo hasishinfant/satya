@@ -182,6 +182,59 @@ def risk_report(rows: list[dict], bench: pd.Series | None = None) -> dict:
     }
 
 
+def _position(r: dict, risk_share: dict) -> dict:
+    """One sized holding, in rupees and shares, with its stop-loss."""
+    amt = r["weight"] * CAPITAL
+    return {
+        "ticker": r["ticker"],
+        "sector": r["sector"],
+        "prob": round(r["prob"], 3),
+        "direction": r["direction"],
+        "weight": round(r["weight"], 4),
+        "amount_inr": round(amt),
+        "price": r["price"],
+        "qty": int(amt // r["price"]) if r["price"] else 0,
+        "stop_loss": round(r["price"] * (1 - LIMITS["stop_loss"]), 2) if r["weight"] > 0 else None,
+        "why_not": r.get("why_not"),
+        "avg_corr": r.get("avg_corr"),
+        "risk_share": risk_share.get(r["ticker"], 0.0),
+    }
+
+
+def stress_tests(rows: list[dict], sectors: dict[str, list[dict]]) -> list[dict]:
+    """The sized portfolio under four shocks, each checked against the drawdown limit."""
+
+    def shock(name: str, desc: str, fn: Callable[[dict], float]) -> dict:
+        loss = sum(r["weight"] * fn(r) for r in rows)
+        return {
+            "scenario": name,
+            "description": desc,
+            "portfolio_impact": round(loss, 4),
+            "impact_inr": round(loss * CAPITAL),
+            "within_budget": loss > -LIMITS["max_drawdown"],
+        }
+
+    top_sector = max(sectors, key=lambda s: sum(r["weight"] for r in sectors[s])) if rows else "-"
+    return [
+        shock(
+            "RBI +50 bps surprise hike",
+            "Sector rate sensitivities plus a 2% market drop scaled by beta",
+            lambda r: rate_sensitivity(r["sector"]) + r["beta"] * -0.02,
+        ),
+        shock("NIFTY -10% crash", "Each holding falls by beta x 10%", lambda r: r["beta"] * -0.10),
+        shock(
+            f"{top_sector} sector -20%",
+            "Largest sector exposure drops 20%",
+            lambda r: -0.20 if r["sector"] == top_sector else 0.0,
+        ),
+        shock(
+            "Every stop-loss hit",
+            f"All holdings fall {LIMITS['stop_loss']:.0%} and are exited",
+            lambda r: -LIMITS["stop_loss"],
+        ),
+    ]
+
+
 def build(analyses: dict[str, dict], bench: pd.Series | None = None) -> dict:
     """analyses: ticker -> {'prob', 'direction', 'sector', 'vol', 'beta', 'returns' (pd.Series), 'price'}.
     bench: NIFTY 50 daily returns on the same dates, for the replay."""
@@ -203,55 +256,8 @@ def build(analyses: dict[str, dict], bench: pd.Series | None = None) -> dict:
     report = risk_report(rows, bench)
 
     invested = sum(r["weight"] for r in rows)
-    positions = []
-    for r in sorted(rows, key=lambda x: -x["weight"]):
-        amt = r["weight"] * CAPITAL
-        positions.append(
-            {
-                "ticker": r["ticker"],
-                "sector": r["sector"],
-                "prob": round(r["prob"], 3),
-                "direction": r["direction"],
-                "weight": round(r["weight"], 4),
-                "amount_inr": round(amt),
-                "price": r["price"],
-                "qty": int(amt // r["price"]) if r["price"] else 0,
-                "stop_loss": round(r["price"] * (1 - LIMITS["stop_loss"]), 2) if r["weight"] > 0 else None,
-                "why_not": r.get("why_not"),
-                "avg_corr": r.get("avg_corr"),
-                "risk_share": report["risk_share"].get(r["ticker"], 0.0),
-            }
-        )
-
-    def shock(name: str, desc: str, fn: Callable[[dict], float]) -> dict:
-        loss = sum(r["weight"] * fn(r) for r in rows)
-        return {
-            "scenario": name,
-            "description": desc,
-            "portfolio_impact": round(loss, 4),
-            "impact_inr": round(loss * CAPITAL),
-            "within_budget": loss > -LIMITS["max_drawdown"],
-        }
-
-    top_sector = max(sectors, key=lambda s: sum(r["weight"] for r in sectors[s])) if rows else "-"
-    stress = [
-        shock(
-            "RBI +50 bps surprise hike",
-            "Sector rate sensitivities plus a 2% market drop scaled by beta",
-            lambda r: rate_sensitivity(r["sector"]) + r["beta"] * -0.02,
-        ),
-        shock("NIFTY -10% crash", "Each holding falls by beta x 10%", lambda r: r["beta"] * -0.10),
-        shock(
-            f"{top_sector} sector -20%",
-            "Largest sector exposure drops 20%",
-            lambda r: -0.20 if r["sector"] == top_sector else 0.0,
-        ),
-        shock(
-            "Every stop-loss hit",
-            f"All holdings fall {LIMITS['stop_loss']:.0%} and are exited",
-            lambda r: -LIMITS["stop_loss"],
-        ),
-    ]
+    positions = [_position(r, report["risk_share"]) for r in sorted(rows, key=lambda x: -x["weight"])]
+    stress = stress_tests(rows, sectors)
     sector_w = {s: round(sum(r["weight"] for r in rs), 4) for s, rs in sectors.items()}
     return {
         "capital_inr": CAPITAL,

@@ -29,9 +29,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from numpy.typing import ArrayLike
 
 from . import agents, data
+from .backtest import brier
 from .main import UNIVERSE
 
 WINDOW, HORIZON, STEP, YEARS = 126, 20, 5, 6
@@ -97,10 +97,6 @@ def _predict(w: np.ndarray, X: np.ndarray) -> np.ndarray:
     return 1 / (1 + np.exp(-(np.c_[np.ones(len(X)), X] @ w)))
 
 
-def _brier(p: ArrayLike, y: ArrayLike) -> float:
-    return float(np.mean((np.asarray(p, float) - np.asarray(y, float)) ** 2))
-
-
 def _cv(train: pd.DataFrame, feats: list[str], lam: float) -> float:
     """Mean Brier gain over the base rate in 3 expanding, date-ordered folds inside TRAIN (positive = better)."""
     d = np.sort(train["date"].unique())
@@ -111,7 +107,7 @@ def _cv(train: pd.DataFrame, feats: list[str], lam: float) -> float:
         b = train[(train["date"] >= edges[i]) & (train["date"] < edges[i + 1])]
         Xa, Xb = _prep(a, b, feats)
         p = _predict(_fit(Xa, a["beat"].to_numpy(), lam), Xb)
-        gains.append(_brier(np.full(len(b), a["beat"].mean()), b["beat"]) - _brier(p, b["beat"]))
+        gains.append(brier(np.full(len(b), a["beat"].mean()), b["beat"]) - brier(p, b["beat"]))
     return float(np.mean(gains))
 
 
@@ -176,7 +172,7 @@ def run(df: pd.DataFrame) -> dict:
     test["base"] = train["beat"].mean()
 
     def vs_base(col: str) -> Callable[[pd.DataFrame], float]:
-        return lambda s: _brier(s["base"], s["beat"]) - _brier(s[col], s["beat"])
+        return lambda s: brier(s["base"], s["beat"]) - brier(s[col], s["beat"])
 
     return {
         "question": "P(stock beats NIFTY 50 over the next 20 trading days), from 6 months of prices",
@@ -187,10 +183,10 @@ def run(df: pd.DataFrame) -> dict:
         "candidates": len(ranked),
         "cv_winner": {"factors": feats, "ridge": lam, "cv_brier_gain": round(gain, 5)},
         "test_brier": {
-            "base_rate": round(_brier(test["base"], test["beat"]), 5),
-            "always_50": round(_brier(np.full(len(test), 0.5), test["beat"]), 5),
-            "live_prior": round(_brier(test["prior"], test["beat"]), 5),
-            "cv_winner": round(_brier(test["winner"], test["beat"]), 5),
+            "base_rate": round(brier(test["base"], test["beat"]), 5),
+            "always_50": round(brier(np.full(len(test), 0.5), test["beat"]), 5),
+            "live_prior": round(brier(test["prior"], test["beat"]), 5),
+            "cv_winner": round(brier(test["winner"], test["beat"]), 5),
         },
         "test_gain_vs_base_rate_95ci": {
             "live_prior": _block_ci(test, vs_base("prior")),

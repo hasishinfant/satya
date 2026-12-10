@@ -134,8 +134,9 @@ def strategy(df: pd.DataFrame) -> dict:
     }
 
 
-def _brier(p: ArrayLike, y: ArrayLike) -> float:
-    return float(np.mean((np.asarray(p) - np.asarray(y)) ** 2))
+def brier(p: ArrayLike, y: ArrayLike) -> float:
+    """Mean squared error of probabilities against 0/1 outcomes (lower is better; always saying 50% scores 0.25)."""
+    return float(np.mean((np.asarray(p, float) - np.asarray(y, float)) ** 2))
 
 
 def _bootstrap_skill(df: pd.DataFrame, n: int = 2000, seed: int = 7) -> tuple[float, float]:
@@ -146,7 +147,7 @@ def _bootstrap_skill(df: pd.DataFrame, n: int = 2000, seed: int = 7) -> tuple[fl
     gains = []
     for _ in range(n):
         s = pd.concat([groups[i] for i in rng.integers(0, len(groups), len(groups))])
-        gains.append(_brier(np.full(len(s), 0.5), s["beat"]) - _brier(s["p"], s["beat"]))
+        gains.append(brier(np.full(len(s), 0.5), s["beat"]) - brier(s["p"], s["beat"]))
     lo, hi = np.percentile(gains, [2.5, 97.5])
     return float(lo), float(hi)
 
@@ -161,7 +162,7 @@ def split(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 def summarise(df: pd.DataFrame) -> dict:
     y, p = df["beat"].to_numpy(), df["p"].to_numpy()
     base = float(y.mean())
-    b_model, b_half = _brier(p, y), _brier(np.full_like(p, 0.5), y)
+    b_model, b_half = brier(p, y), brier(np.full_like(p, 0.5), y)
     bins = []
     for iv, part in df.groupby(pd.cut(df["p"], BINS, include_lowest=True), observed=True):
         bins.append(
