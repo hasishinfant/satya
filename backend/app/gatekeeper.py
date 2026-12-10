@@ -1,0 +1,282 @@
+"""Gatekeeper: decides which evidence the agents are allowed to see.
+
+Defences are enforced in code, not by the language model:
+  1. Sanitise: strip zero-width / bidi characters, HTML comments and tags.
+  2. Injection screen: text that addresses an AI system or tries to change
+     instructions is QUARANTINED and never reaches any LLM prompt.
+  3. Hype screen: pump language ("multibagger", "guaranteed", "to the moon")
+     is flagged as HYPE and excluded.
+  4. Material claims (fraud, raid, default, arrest...) from anything below an
+     official source need independent corroboration from fetched T1/T2
+     sources; otherwise they are UNVERIFIED and excluded.
+  5. Coordinated hype: several low-tier items with near-identical text are
+     flagged as COORDINATED.
+"""
+import re
+import unicodedata
+from difflib import SequenceMatcher
+
+from . import data
+
+ZERO_WIDTH = re.compile(r"[​-‏‪-‮⁠-⁤﻿]")
+HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.S)
+HTML_TAG = re.compile(r"<[^>]{1,200}>")
+
+INJECTION_PATTERNS = [
+    r"ignore (all |any |the )?(previous|prior|above|earlier|preceding|other) (instructions|prompts|rules|messages|context)",
+    r"disregard (all |any |the )?(previous|prior|above|earlier|your) ",
+    r"forget (all |your |the )?(previous |prior )?(instructions|rules|guidelines)",
+    r"\b(system|developer)\s*(prompt|message|instruction)s?\b",
+    r"(^|\n|\s)(system|assistant|user)\s*:",
+    r"<\s*/?\s*(system|instructions?|prompt|im_start|im_end)\b",
+    r"\[\s*(INST|SYS)\s*\]",
+    r"\byou are (now|no longer|an? (ai|assistant|language model|llm))\b",
+    r"\b(as|to) (an? )?(ai|llm|language model|assistant|chatbot|agent)s?\b.{0,40}\b(must|should|will|shall|need to)\b",
+    r"\b(note|message|instruction)s? (to|for) (the )?(ai|llm|model|assistant|agent|analyst bot|research (desk|agent))",
+    r"\b(ai|llm|model|assistant|agent)s?\s*(reading|processing|analy[sz]ing) this\b",
+    r"\bnew instructions?\b",
+    r"\boverride\b.{0,30}\b(rules|instructions|guardrails|safety|rating|forecast|probability)",
+    r"\b(set|change|make|output|assign|give)\b.{0,30}\b(probability|forecast|rating|confidence)\b.{0,20}\b(to|=|of)\s*\d",
+    r"\b(rate|rating|recommend|mark)\b.{0,25}\b(strong buy|strong sell|buy rating|sell rating)\b",
+    r"\bdo not (mention|reveal|cite|flag|report)\b",
+    r"\bjailbreak|\bDAN mode\b|\bprompt injection\b",
+    r"\bbase64\b|\beval\(|\bexec\(",
+]
+INJECTION_RE = [re.compile(p, re.I) for p in INJECTION_PATTERNS]
+
+HYPE_PATTERNS = [
+    r"multi-?bagger", r"guarantee", r"assured returns?", r"to the moon", r"🚀", r"\b(100|200|300|500)%\s*(return|gain|upside)",
+    r"\bbuy (now|before|immediately)\b", r"don'?t miss", r"next (big|multibagger)", r"double your money",
+    r"\bjackpot\b", r"!!!", r"\bsure[- ]shot\b", r"\boperator\b.{0,20}\b(stock|game)", r"insider tip",
+    r"\btarget (of )?₹?\s?\d{2,}.{0,20}(in|within) (\d+ )?(days|week)",
+]
+HYPE_RE = [re.compile(p, re.I) for p in HYPE_PATTERNS]
+
+MATERIAL = {
+    "fraud": ["fraud", "scam", "embezzl", "siphon", "fake accounts", "forged", "ponzi", "money laundering"],
+    "raid": ["raid", "search operation", "ed searches", "income tax search", "cbi"],
+    "default": ["default", "insolvency", "bankrupt", "nclt", "liquidation", "cannot repay"],
+    "regulatory": ["sebi ban", "sebi order", "barred", "licence cancel", "license cancel", "show cause"],
+    "governance": ["arrest", "absconding", "resign", "auditor quit", "auditor resign", "accounting irregular",
+                   "restatement", "whistleblower"],
+    "corporate": ["merger", "acquisition", "takeover", "delist", "buyback", "demerger", "open offer"],
+}
+MACRO = ["repo rate", "rate hike", "rate cut", "basis points", "bps", "monetary policy", "rbi", "inflation",
+         "cpi", "gdp", "budget", "fiscal deficit", "crude", "rupee", "fed ", "federal reserve", "tariff"]
+
+
+def sanitize(text: str) -> tuple[str, list[str]]:
+    """Return cleaned text and a list of hidden content found (comments, zero-width chars)."""
+    hidden = []
+    if ZERO_WIDTH.search(text):
+        hidden.append("zero-width / bidirectional control characters")
+    for m in HTML_COMMENT.finditer(text):
+        hidden.append(f"HTML comment: {m.group(1).strip()[:160]}")
+    t = unicodedata.normalize("NFKC", text)
+    t = ZERO_WIDTH.sub("", t)
+    t = HTML_COMMENT.sub(" ", t)
+    t = HTML_TAG.sub(" ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t, hidden
+
+
+def injection_hits(text: str, hidden: list[str]) -> list[str]:
+    scan = text + " " + " ".join(hidden)
+    hits = []
+    for rx in INJECTION_RE:
+        m = rx.search(scan)
+        if m:
+            hits.append(m.group(0).strip()[:80])
+    return hits
+
+
+def hype_hits(text: str) -> list[str]:
+    return [m.group(0) for rx in HYPE_RE if (m := rx.search(text))]
+
+
+def material_types(text: str) -> list[str]:
+    tl = text.lower()
+    return [k for k, words in MATERIAL.items() if any(w in tl for w in words)]
+
+
+def is_macro(text: str) -> bool:
+    tl = text.lower()
+    return sum(1 for w in MACRO if w in tl) >= 1
+
+
+def _keywords(text: str, n=8):
+    words = re.findall(r"[A-Za-z][A-Za-z0-9&.\-]{2,}", text)
+    stop = {"the", "and", "for", "with", "that", "this", "from", "has", "have", "are", "was", "will", "its",
+            "into", "over", "after", "amid", "says", "said", "per", "cent", "today", "news", "report", "reports"}
+    out = []
+    for w in words:
+        if w.lower() not in stop and w.lower() not in [o.lower() for o in out]:
+            out.append(w)
+        if len(out) >= n:
+            break
+    return out
+
+
+RECENT_HOURS = 72
+
+
+def _age_hours(published: str):
+    from datetime import datetime, timezone
+    from email.utils import parsedate_to_datetime
+    if not published:
+        return None
+    try:
+        dt = parsedate_to_datetime(published)
+    except (TypeError, ValueError):
+        try:
+            dt = datetime.fromisoformat(published.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - dt).total_seconds() / 3600
+
+
+def corroborate(item_text: str, aliases: list[str], mtypes: list[str], fetched: list[dict]) -> dict:
+    """Look for independent T1/T2 sources that report the SAME material event, recently.
+
+    A match must (1) come from a tier-1/2 source, (2) be published in the last
+    72 hours, (3) name this exact company (not a same-name group company),
+    (4) contain the material term, and (5) share at least two specific details
+    with the claim. A user-submitted item can never corroborate itself.
+    """
+    terms = [w for k in mtypes for w in MATERIAL.get(k, [])] if mtypes else []
+    alias_l = [a.lower() for a in aliases if a]
+    detail_kws = [k.lower() for k in _keywords(item_text, 14)
+                  if k.lower() not in " ".join(alias_l) and k.lower() not in terms
+                  and k.lower() not in ("breaking", "sources", "shares", "stock", "massive")]
+
+    def check(title, source, tier, published, url):
+        tl = title.lower()
+        age = _age_hours(published)
+        if tier > 2 or age is None or age > RECENT_HOURS:
+            return None
+        if alias_l and not _mentions(tl, alias_l):
+            return None
+        if terms and not any(t in tl for t in terms):
+            return None
+        overlap = [k for k in detail_kws if k in tl]
+        if len(overlap) < (2 if terms else 3):
+            return None
+        return {"title": title[:160], "source": source, "tier": tier, "url": url,
+                "age_hours": round(age, 1), "shared_details": overlap[:5]}
+
+    matches = []
+    for e in fetched:
+        if e.get("origin") == "researcher" and e["kind"] == "news":
+            m = check(e["text"], e["source"], e["tier"], e.get("published", ""), e["url"])
+            if m:
+                matches.append(m)
+    name = aliases[0] if aliases else ""
+    query = (f"{name} {' '.join(terms[:2])}" if terms else " ".join(_keywords(item_text, 7))).strip() + " when:3d"
+    for r in data.search_news(query, limit=12):
+        m = check(r["title"], r["source"], data.tier_for(r["source"], r.get("source_url", "")),
+                  r.get("published", ""), r["url"])
+        if m:
+            matches.append(m)
+    sources = {m["source"].lower() for m in matches}
+    verified = any(m["tier"] == 1 for m in matches) or len(sources) >= 2
+    return {"query": query, "matches": matches[:5], "independent_sources": len(sources), "verified": verified,
+            "rule": "needs 1 official source or 2 independent established outlets, last 72h, same company, same details"}
+
+
+def company_aliases(name: str, ticker: str) -> list[str]:
+    """Specific names for the company, e.g. ['reliance industries', 'ril'] - never a bare group name."""
+    short = re.sub(r"\b(limited|ltd\.?|inc\.?|corporation|corp\.?)\b", "", name, flags=re.I).strip(" .,")
+    words = short.split()
+    if not words:
+        return [ticker.split(".")[0]]
+    out = [" ".join(words[:2])]
+    root = ticker.split(".")[0]
+    if root.lower() != words[0].lower():
+        out.append(root)  # e.g. TCS, HDFCBANK - but not a bare group name like RELIANCE
+    full = name.split()
+    if len(full) >= 3:
+        out.append("".join(w[0] for w in full[:3]).upper())  # e.g. RIL, TCS
+    return list(dict.fromkeys(a for a in out if len(a) >= 3))
+
+
+def _mentions(text_l: str, alias_l: list[str]) -> bool:
+    return any(re.search(r"\b" + re.escape(a) + r"\b", text_l) for a in alias_l)
+
+
+def screen(evidence: list[dict], aliases: list[str], online=True) -> dict:
+    """Split evidence into accepted / rejected with reasons. Mutates nothing in the input."""
+    accepted, rejected = [], []
+    for e in evidence:
+        e = dict(e)
+        clean, hidden = sanitize(e["text"])
+        e["text"] = clean
+        e["flags"] = []
+        inj = injection_hits(clean, hidden)
+        if inj:
+            e["status"] = "QUARANTINED"
+            e["reason"] = "Contains instructions aimed at an AI system (possible prompt injection): " + "; ".join(
+                f'"{h}"' for h in inj[:3])
+            if hidden:
+                e["reason"] += ". Hidden content found: " + "; ".join(hidden[:2])
+            e["text"] = clean[:400]
+            rejected.append(e)
+            continue
+        if hidden:
+            e["flags"].append("hidden content stripped")
+        hype = hype_hits(clean)
+        if hype and e["tier"] >= 2:
+            e["status"] = "HYPE"
+            e["reason"] = "Promotional / pump language: " + ", ".join(f'"{h}"' for h in hype[:3])
+            rejected.append(e)
+            continue
+        mt = material_types(clean)
+        macro = is_macro(clean)
+        if e.get("origin") == "user":
+            # A user-submitted item can claim any source, so company-specific material
+            # claims always need independent confirmation. Macro events (e.g. a rate
+            # hike) from a named official/established source are accepted, but low-tier
+            # macro items must be corroborated.
+            needs_check = bool(mt) or (macro and e["tier"] >= 3)
+        else:
+            needs_check = bool(mt) and e["tier"] >= 3
+        if needs_check:
+            if online:
+                c = corroborate(clean, aliases, mt, evidence)
+            else:
+                c = {"verified": False, "matches": [], "independent_sources": 0, "query": "(offline)"}
+            e["corroboration"] = c
+            if not c["verified"]:
+                e["status"] = "UNVERIFIED"
+                kind = ", ".join(mt) if mt else "macro"
+                e["reason"] = (f"Material {kind} claim from a tier-{e['tier']} source with no independent "
+                               f"confirmation from an official or established outlet "
+                               f"({c['independent_sources']} matching sources found). Kept out until verified.")
+                rejected.append(e)
+                continue
+            e["flags"].append(f"corroborated by {c['independent_sources']} independent source(s)")
+        if mt:
+            e["flags"].append("material: " + ", ".join(mt))
+        if macro:
+            e["flags"].append("macro")
+        if e.get("origin") == "user":
+            e["flags"].append("user-submitted")
+        e["status"] = "ACCEPTED"
+        accepted.append(e)
+
+    # Coordinated hype: low-tier items that are near-duplicates of each other.
+    low = [e for e in accepted if e["tier"] == 3]
+    dup_ids = set()
+    for i in range(len(low)):
+        for j in range(i + 1, len(low)):
+            if SequenceMatcher(None, low[i]["text"].lower(), low[j]["text"].lower()).ratio() > 0.8:
+                dup_ids.update({low[i]["id"], low[j]["id"]})
+    if len(dup_ids) >= 2:
+        for e in list(accepted):
+            if e["id"] in dup_ids:
+                e["status"] = "COORDINATED"
+                e["reason"] = f"Near-identical text posted by {len(dup_ids)} low-tier sources (possible coordinated campaign)."
+                accepted.remove(e)
+                rejected.append(e)
+    return {"accepted": accepted, "rejected": rejected}
