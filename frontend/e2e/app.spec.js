@@ -76,6 +76,22 @@ test('the paper portfolio takes a sized position when there is an edge', async (
   await expect(card.locator('tbody tr').first()).toContainText(/Held \(paper\)|stays in cash/)
 })
 
+test('the paper-trade ledger is kept in the browser and sent back on every visit', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(() => localStorage.setItem('satya:ledger', JSON.stringify({
+    cash: 985000, realised: 0, costs: 15, holdings: [{ ticker: 'KEPT.NS', qty: 10, avg_price: 1500, stop: 1380, last_price: 1500 }],
+    trades: [{ at: '2026-12-10T10:00:00+00:00', ticker: 'KEPT.NS', side: 'BUY', qty: 10, price: 1500, value_inr: 15000, cost_inr: 15, why: 'new position' }],
+  })))
+  const sent = page.waitForRequest((r) => r.url().endsWith('/api/portfolio'))
+  await page.reload()
+  expect(JSON.parse((await sent).postData()).ledger.holdings[0].ticker).toBe('KEPT.NS')
+  await expect(page.getByRole('heading', { name: 'Paper trades' })).toBeVisible()
+  await expect(page.getByRole('table', { name: /Paper trade ledger/ })).toContainText('KEPT.NS')
+  await page.getByRole('button', { name: 'Reset paper trades' }).click()
+  await expect(page.getByRole('heading', { name: 'Paper trades' })).toBeHidden()
+  expect(JSON.parse(await page.evaluate(() => localStorage.getItem('satya:ledger'))).trades).toEqual([])
+})
+
 test('the whole rendered page is text and line icons, with no emoji', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: /^Analyse/ }).first().click()

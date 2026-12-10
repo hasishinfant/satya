@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from . import agents, data, llm, risk
+from . import agents, data, ledger, llm, risk
 from .pipeline import AnalysisError, run_analysis
 from .ratelimit import RateLimiter
 
@@ -185,8 +185,41 @@ class Position(BaseModel):
     bench_returns: list[float] = Field(default_factory=list, max_length=300)
 
 
+TICKER_FIELD = Field(max_length=24, pattern=r"^[A-Z0-9&\-]{1,20}(\.(NS|BO))?$")
+
+
+class Holding(BaseModel):
+    ticker: str = TICKER_FIELD
+    qty: int = Field(ge=0, le=10_000_000)
+    avg_price: float = Field(ge=0, le=10_000_000)
+    stop: float = Field(ge=0, le=10_000_000)
+    last_price: float = Field(gt=0, le=10_000_000)
+
+
+class Trade(BaseModel):
+    at: str = Field(max_length=40)
+    ticker: str = TICKER_FIELD
+    side: str = Field(pattern=r"^(BUY|SELL)$")
+    qty: int = Field(ge=0, le=10_000_000)
+    price: float = Field(ge=0, le=10_000_000)
+    value_inr: float = Field(ge=0, le=1e11)
+    cost_inr: float = Field(ge=0, le=1e9)
+    why: str = Field(max_length=200)
+
+
+class Ledger(BaseModel):
+    """The browser's paper-trade ledger, sent back so the stateless server can update it."""
+
+    cash: float = Field(ge=-1e9, le=1e9)
+    realised: float = Field(ge=-1e9, le=1e9)
+    costs: float = Field(ge=0, le=1e9)
+    holdings: list[Holding] = Field(default_factory=list, max_length=30)
+    trades: list[Trade] = Field(default_factory=list, max_length=ledger.MAX_TRADES_KEPT)
+
+
 class PortfolioIn(BaseModel):
     positions: list[Position] = Field(default_factory=list, max_length=30)
+    ledger: Ledger | None = None
 
 
 @app.get("/api/health")
@@ -335,11 +368,13 @@ async def upload_feed(
 
 @app.post("/api/portfolio")
 def portfolio(body: PortfolioIn) -> dict:
+    book = body.ledger.model_dump() if body.ledger else None
     if not body.positions:
         return {
             "empty": True,
             "message": "Analyse at least one stock to build the paper portfolio.",
             "limits": risk.LIMITS,
+            "ledger": ledger.rebalance(book, [], data.now()),
             "disclaimer": agents.DISCLAIMER,
         }
     inputs, bench = {}, None
@@ -359,6 +394,7 @@ def portfolio(body: PortfolioIn) -> dict:
             b = pd.Series(p.bench_returns, index=index, dtype=float)
             bench = b if bench is None else bench.combine_first(b)
     out = risk.build(inputs, bench)
+    out["ledger"] = ledger.rebalance(book, out["positions"], data.now())
     out["disclaimer"] = agents.DISCLAIMER
     return out
 

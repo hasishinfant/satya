@@ -3,10 +3,10 @@ import { Icon } from './icons'
 import { inr, pct, signed } from './lib'
 import { Fold } from './ui'
 
-export function Portfolio({ p }) {
+export function Portfolio({ p, onReset }) {
   if (!p) return null
   const r = p.risk
-  if (p.empty) return <section className="card"><h3>Paper portfolio</h3><p className="muted">{p.message}</p></section>
+  if (p.empty) return <EmptyPortfolio p={p} onReset={onReset} />
   return (
     <Fold title={`Paper portfolio · ${inr(p.capital_inr)} virtual capital`}
       badge={`${p.positions.filter((x) => x.weight > 0).length} held · ${pct(p.invested)} invested`}>
@@ -18,6 +18,7 @@ export function Portfolio({ p }) {
       </div>
       {r && r.days > 0 && <RiskKpis r={r} />}
       <Positions rows={p.positions} />
+      {p.ledger && <Ledger l={p.ledger} onReset={onReset} />}
       {p.notes.length > 0 && <ul className="notes">{p.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
       {r?.replay && (
         <>
@@ -32,6 +33,16 @@ export function Portfolio({ p }) {
       <h4>Stress tests</h4>
       <StressTests rows={p.stress_tests} />
     </Fold>
+  )
+}
+
+// Nothing analysed in this browser yet; earlier paper trades stay visible until reset.
+function EmptyPortfolio({ p, onReset }) {
+  return (
+    <section className="card">
+      <h3>Paper portfolio</h3><p className="muted">{p.message}</p>
+      {p.ledger?.trades.length > 0 && <Ledger l={p.ledger} onReset={onReset} />}
+    </section>
   )
 }
 
@@ -80,5 +91,41 @@ function StressTests({ rows }) {
         ))}
       </tbody>
     </table>
+  )
+}
+
+// Every paper trade the desk has made in this browser, newest first, with the running result.
+export function Ledger({ l, onReset }) {
+  const trades = [...l.trades].reverse()
+  return (
+    <>
+      <h4>Paper trades</h4>
+      <div className="kpis">
+        <div><span>Book value</span><b>{inr(l.value_inr)}</b></div>
+        <div><span>Profit / loss</span><b className={l.pnl_inr < 0 ? 'neg' : l.pnl_inr > 0 ? 'pos' : ''}>{l.pnl_inr < 0 ? '−' : '+'}{inr(Math.abs(l.pnl_inr))} ({signed(l.return)})</b></div>
+        <div><span>Realised</span><b>{inr(Math.round(l.realised))}</b></div>
+        <div><span>Costs paid</span><b>{inr(Math.round(l.costs))}</b></div>
+      </div>
+      <p className="muted small" aria-live="polite">
+        {l.last_trades.length ? `This rebalance: ${l.last_trades.length} trade${l.last_trades.length > 1 ? 's' : ''}.` : 'No trades this rebalance: the book already matches the targets.'}
+        {' '}Fills at the latest close, 0.1% cost per trade; changes under ₹5,000 are skipped.
+      </p>
+      {trades.length > 0 && (
+        <table>
+          <caption className="sr-only">Paper trade ledger, newest first</caption>
+          <thead><tr><th scope="col">When</th><th scope="col">Stock</th><th scope="col">Side</th><th scope="col">Qty</th><th scope="col">Price</th><th scope="col">Value</th><th scope="col">Why</th></tr></thead>
+          <tbody>
+            {trades.slice(0, 20).map((t, i) => (
+              <tr key={trades.length - i}>
+                <td>{t.at.slice(0, 16).replace('T', ' ')}</td><td>{t.ticker}</td>
+                <td className={t.side === 'BUY' ? 'pos' : 'neg'}>{t.side}</td><td>{t.qty}</td>
+                <td>{inr(t.price)}</td><td>{inr(t.value_inr)}</td><td className="muted small">{t.why}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {onReset && <button type="button" className="ghost" onClick={onReset}>Reset paper trades</button>}
+    </>
   )
 }

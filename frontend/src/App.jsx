@@ -34,8 +34,16 @@ async function analyse(tk, onStage) {
 }
 
 // The server sizes at most 30 positions; send the 30 most recently analysed (stored oldest first).
-const fetchPortfolio = (positions) =>
-  api('/api/portfolio', { method: 'POST', body: JSON.stringify({ positions: Object.values(positions).slice(-30) }) })
+// The paper-trade ledger lives in this browser: send it, keep the updated copy the server returns.
+async function fetchPortfolio(positions) {
+  const ledger = store.get('ledger', null)
+  const p = await api('/api/portfolio', { method: 'POST', body: JSON.stringify({ positions: Object.values(positions).slice(-30), ledger }) })
+  if (p.ledger) {
+    const { cash, realised, costs, holdings, trades } = p.ledger
+    store.set('ledger', { cash, realised, costs, holdings, trades })
+  }
+  return p
+}
 
 // Jump to an evidence item and focus it, unfolding its section first (folded on phones).
 function revealEvidence(id) {
@@ -176,13 +184,14 @@ function useAnalysis(setInput) {
       setRes(d); setTicker(d.ticker); setInput(d.ticker); loadPort(positions)
     } catch (e) { setErr(e.message) } finally { setLoading(false) }
   }
-  return { ticker, res, loading, err, stages, port, run, loadPort }
+  const resetLedger = () => { store.set('ledger', null); loadPort() }
+  return { ticker, res, loading, err, stages, port, run, loadPort, resetLedger }
 }
 
 export default function App() {
   const [universe, setUniverse] = useState([])
   const [input, setInput] = useState('RELIANCE.NS')
-  const { ticker, res, loading, err, stages, port, run: runTicker, loadPort } = useAnalysis(setInput)
+  const { ticker, res, loading, err, stages, port, run: runTicker, loadPort, resetLedger } = useAnalysis(setInput)
   const { feed, saveFeed, addFeed } = useFeed()
   const [calib, setCalib] = useState(null)
   const [focus, setFocus] = useState(null) // evidence ids lit up in the flow
@@ -221,7 +230,7 @@ export default function App() {
           {view === 'empty' && <Hero input={input} onRun={() => run()} picks={picks} />}
           {view === 'loading' && <LiveRun input={input} stages={stages} />}
           {view === 'result' && <ResultBody res={res} onOpen={open} openId={openId} focus={focus} setFocus={setFocus} />}
-          <Suspense fallback={null}><Portfolio p={port} /></Suspense>
+          <Suspense fallback={null}><Portfolio p={port} onReset={resetLedger} /></Suspense>
           <RunFooter res={res} />
         </div>
         <aside className="verdict glass-strong panel" aria-label="Verdict">

@@ -153,6 +153,27 @@ describe('results and portfolio', () => {
     expect(screen.getAllByText(/Not held: no tested edge/).length).toBe(p.positions.length)
   })
 
+  it('shows the paper-trade ledger, newest first, and resets it', () => {
+    const trade = (ticker, side, why) => ({ at: '2026-12-10T10:00:00+00:00', ticker, side, qty: 10, price: 1500, value_inr: 15000, cost_inr: 15, why })
+    const ledger = {
+      cash: 970000, realised: -1200, costs: 45, holdings: [], value_inr: 994000, pnl_inr: -6000, return: -0.006, unrealised_inr: -4800,
+      trades: [trade('OLD.NS', 'BUY', 'new position'), trade('NEW.NS', 'SELL', 'stop-loss hit at 1,380.00')],
+      last_trades: [],
+    }
+    const onReset = vi.fn()
+    const { rerender } = render(<Portfolio p={{ ...clone(fixture.portfolio), ledger }} onReset={onReset} />)
+    expect(screen.getByText('−₹6,000 (-0.6%)')).toBeTruthy()
+    expect(screen.getByText(/No trades this rebalance/)).toBeTruthy()
+    const rows = within(screen.getByRole('table', { name: /Paper trade ledger/ })).getAllByRole('row')
+    expect(rows[1].textContent).toContain('stop-loss hit')  // newest first
+    expect(rows[2].textContent).toContain('OLD.NS')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset paper trades' }))
+    expect(onReset).toHaveBeenCalled()
+    rerender(<Portfolio p={{ empty: true, message: 'Analyse a stock first.', ledger: { ...ledger, last_trades: [ledger.trades[1]] } }} />)
+    expect(screen.getByText('This rebalance: 1 trade.', { exact: false })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Reset paper trades' })).toBeNull()
+  })
+
   it('shows the risk numbers and a stress breach', () => {
     const p = clone(fixture.portfolio)
     p.risk = { ...p.risk, days: 120, volatility: 0.18, var_level: 0.95, var_1d_inr: 2100, es_1d_inr: 3000, diversification: null }
