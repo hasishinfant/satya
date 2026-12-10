@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+from typing import Any
 
 import httpx
 
@@ -102,7 +103,7 @@ def _body(model, system, user, temperature):
 
 
 def _parse(data: dict, model: str) -> dict:
-    out = json.loads(data["choices"][0]["message"]["content"])
+    out: Any = json.loads(data["choices"][0]["message"]["content"])
     if isinstance(out, list):  # some models wrap the object in a list
         out = out[0] if len(out) == 1 and isinstance(out[0], dict) else {"arguments": out}
     if not isinstance(out, dict):
@@ -111,7 +112,7 @@ def _parse(data: dict, model: str) -> dict:
     return out
 
 
-def _attempt(model: str, system: str, user: str, temperature: float, meter: CostMeter) -> tuple[str, object]:
+def _attempt(model: str, system: str, user: str, temperature: float, meter: CostMeter) -> tuple[str, Any]:
     """One HTTP call. Returns ("ok", dict) | ("rate", seconds) | ("json", msg) | ("next", msg) | ("retry", msg)."""
     headers = {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
     t0 = time.time()

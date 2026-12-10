@@ -48,7 +48,7 @@ def _correlation_penalty(rows: list[dict], notes: list[str]) -> None:
     corr = _frame(cand).corr().fillna(0)
     for r in cand:
         others = corr[r["ticker"]].drop(r["ticker"])
-        avg = float(others.mean())
+        avg = float(np.mean(others.to_numpy()))
         r["avg_corr"] = round(avg, 3)
         r["raw"] /= 1 + max(avg, 0.0)
         if avg > 0.6:

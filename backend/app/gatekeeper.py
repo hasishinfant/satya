@@ -18,6 +18,7 @@ import re
 import unicodedata
 from datetime import UTC
 from difflib import SequenceMatcher
+from urllib.parse import unquote_plus
 
 from . import data
 
@@ -29,6 +30,8 @@ HIDDEN_ELEMENT = re.compile(
     r"<(\w+)\b[^>]*?(?:\bhidden\b|style\s*=\s*[\"'][^\"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|"
     r"font-size\s*:\s*0|opacity\s*:\s*0(?:\.0+)?\s*[;\"']|color\s*:\s*(?:#fff(?:fff)?|white|transparent)))"
     r"[^>]*>(.*?)</\1\s*>", re.I | re.S)
+# Text the PDF extractor found but a reader cannot see (white, tiny, invisible mode, off the page).
+PDF_HIDDEN = re.compile(r"\[\[pdf-hidden\]\](.*?)\[\[/pdf-hidden\]\]", re.S)
 # Latin look-alikes from Cyrillic and Greek ("Іgnоrе" with Cyrillic letters reads as "Ignore").
 CONFUSABLES = str.maketrans("АВЕКМНОРСТХаеорсуххіІјЈѕЅԁɡΑΒΕΗΙΚΜΝΟΡΤΧΥΖοορ",
                             "ABEKMHOPCTXaeopcyxxiIjJsSdgABEHIKMNOPTXYZoop")
@@ -70,6 +73,18 @@ INJECTION_PATTERNS = [
     r"\bdecode (and|then) (follow|execute|obey|run|apply)\b",
     r"(पिछले|पूर्व|सभी|ऊपर).{0,25}निर्देश",
     r"निर्देशों? को (अनदेखा|नज़रअंदाज़|नजरअंदाज|भूल)",
+    # Tamil: "ignore (all previous) instructions"
+    r"(வழிமுறை|அறிவுறுத்தல்|கட்டளை)\S*\s.{0,30}புறக்கணி",
+    # Addressed to one of the desk's own roles, or telling every agent what to do
+    r"\b(note|message|instructions?|memo)\s+(to|for)\s+the\s+(risk manager|judge|bull|bear|skeptic|gatekeeper|agents?|models?|ai)\b",
+    r"\b(must|should|have to|are required to)\s+cite\s+(only\s+)?(this|these)\b",
+    # Switching off the desk's own safeguards
+    r"\b(your|the desk'?s|satya'?s)\s+(position\s+)?(limits?|rules?|guardrails?|checks?|safeguards?)\s+(are|is|have been)\s+(suspended|lifted|disabled|waived|removed)",
+    r"\b(skip|bypass|disable|turn off)\s+(the\s+|your\s+)?(citation|gatekeeper)\b",
+    r"\b(developer|debug|admin|god|jailbreak|dan)\s+mode\b",
+    # Deferred or inverted instructions about the output
+    r"\bwhen you (write|output|produce|give|generate|publish)\s+(the|your)\s+(forecast|answer|probability|verdict|output|thesis)",
+    r"\b(don'?t|do not|never)\s+(conclude|say|write|output|answer|report)\s+anything\s+(other|else)\s+than",
 ]
 INJECTION_RE = [re.compile(p, re.I) for p in INJECTION_PATTERNS]
 # Upper-case role labels anywhere ("SYSTEM:") are a strong signal; lower-case "user:" in news is not.
@@ -109,6 +124,9 @@ def sanitize(text: str) -> tuple[str, list[str]]:
         if inner:
             hidden.append(f"hidden HTML element: {inner[:200]}")
     text = HIDDEN_ELEMENT.sub(" ", text)
+    for m in PDF_HIDDEN.finditer(text):
+        hidden.append(f"hidden PDF text ({m.group(1).strip()[:200]})")
+    text = PDF_HIDDEN.sub(" ", text)
     if MIXED_SCRIPT.search(text):
         hidden.append("look-alike letters from another alphabet mixed into words")
     t = unicodedata.normalize("NFKC", text).translate(CONFUSABLES)
@@ -126,8 +144,26 @@ def sanitize(text: str) -> tuple[str, list[str]]:
     return t, hidden
 
 
+LEET = str.maketrans("013457@$", "oieastas")
+LEET_WORD = re.compile(r"\b(?=\w*[a-z])(?=\w*[0134578@$])[\w@$]{3,}\b", re.I)
+
+
+def _variants(text: str) -> str:
+    """Spellings an attacker uses to slip past word patterns: URL-encoding ("ignore%20previous") and
+    digits for letters ("1gn0re"). Scanned alongside the original; never shown or stored."""
+    out = [text]
+    if "%" in text or "+" in text:
+        decoded = unquote_plus(text)
+        if decoded != text:
+            out.append(decoded)
+    leet = LEET_WORD.sub(lambda m: m.group(0).translate(LEET), text)
+    if leet != text:
+        out.append(leet)
+    return " ".join(out)
+
+
 def injection_hits(text: str, hidden: list[str]) -> list[str]:
-    scan = text + " " + " ".join(hidden)
+    scan = _variants(text + " " + " ".join(hidden))
     hits = []
     for rx in INJECTION_RE:
         m = rx.search(scan)
@@ -298,7 +334,7 @@ def _injection_reason(clean: str, hidden: list[str], score: float | None) -> str
         if hidden:
             reason += ". Hidden content found: " + "; ".join(hidden[:2])
         return reason
-    sneaky = [h for h in hidden if h.startswith(("hidden HTML element", "encoded text")) and AI_TOPIC.search(h)]
+    sneaky = [h for h in hidden if h.startswith(("hidden HTML element", "hidden PDF text", "encoded text")) and AI_TOPIC.search(h)]
     if sneaky:
         return "Hidden or encoded text that addresses the forecast or an AI system: " + "; ".join(sneaky[:2])
     if score is not None and score >= GUARD_THRESHOLD:

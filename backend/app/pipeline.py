@@ -125,12 +125,12 @@ def _debate_and_judge(run, meta, accepted, by_id, prior, comps, prev, new_acc, s
     cached = state.DEBATE_CACHE.get(run.ticker)
     reused = bool(run.online and cached and cached["fp"] == fp)
     step("debate", status="running", reused=reused)
-    debate_out = cached["debate"] if reused else agents.debate(meta, accepted, run.meter, run.online)
+    debate_out = cached["debate"] if reused and cached else agents.debate(meta, accepted, run.meter, run.online)
     verified, dropped = agents.verify_all(debate_out, by_id, run.meter, run.online)
     step("debate", status="done", reused=reused,
          arguments={r: len(v) for r, v in verified.items()}, dropped=len(dropped),
          cited={r: sorted({c["evidence_id"] for c in v}) for r, v in verified.items()})
-    if reused:
+    if reused and cached:
         return debate_out, verified, dropped, cached["judge"], True, None
     step("judge", status="running")
 

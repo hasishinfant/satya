@@ -82,7 +82,7 @@ def _price_stats(hist, idx_hist):
         "returns": rets,
     }
     # None means "unknown": never publish a placeholder as if it were a measured fact.
-    beta = i3m = None
+    beta = i3m = irets = None
     if idx_hist is not None and len(idx_hist) > 30:
         ic = idx_hist["Close"].dropna()
         irets = ic.pct_change().dropna()
@@ -94,7 +94,7 @@ def _price_stats(hist, idx_hist):
             i3m = float(ic.iloc[-1] / ic.iloc[-63] - 1)
     stats["beta"] = beta
     stats["idx_r3m"] = i3m
-    stats["idx_returns"] = irets if idx_hist is not None and len(idx_hist) > 30 else None
+    stats["idx_returns"] = irets
     return stats
 
 
@@ -261,7 +261,8 @@ def research(ticker: str) -> dict:
         f_info = ex.submit(_safe, "yfinance info", lambda: tk.info or {}, {})
         f_q = ex.submit(_safe, "quarterly statements", lambda: tk.quarterly_income_stmt)
         f_news = ex.submit(_yf_news, tk)
-        hist, idx_hist, info, q, news = f_hist.result(), f_idx.result(), f_info.result(), f_q.result(), f_news.result()
+        hist, idx_hist, q, news = f_hist.result(), f_idx.result(), f_q.result(), f_news.result()
+        info: dict = f_info.result() or {}
     if hist is None or hist.empty:
         raise ValueError(f"No price data for {ticker}. Use an NSE symbol like RELIANCE.NS")
 

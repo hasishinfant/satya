@@ -10,7 +10,6 @@ Security hardening:
 """
 from __future__ import annotations
 
-import io
 import json
 import logging
 import os
@@ -249,10 +248,9 @@ async def _read_capped(file: UploadFile) -> bytes:
 
 def _extract_text(name: str, raw: bytes) -> str:
     if name.endswith(".pdf"):
-        from pypdf import PdfReader
+        from . import pdftext
         try:
-            reader = PdfReader(io.BytesIO(raw))
-            return "\n".join((pg.extract_text() or "") for pg in reader.pages[:30])
+            return pdftext.extract(raw)  # hidden runs come back marked, for the Gatekeeper
         except Exception as e:  # pypdf raises many types on malformed files
             raise HTTPException(400, "Could not read that PDF") from e
     return raw.decode("utf-8", errors="replace")

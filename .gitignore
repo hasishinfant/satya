@@ -9,3 +9,6 @@ node_modules/
 .env*
 # Third-party design reference: kept locally, never published
 docs/design/reference-frames.jpg
+frontend/test-results
+frontend/e2e-report
+frontend/playwright-report

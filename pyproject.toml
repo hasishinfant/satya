@@ -17,3 +17,11 @@ max-complexity = 12
 [tool.pytest.ini_options]
 pythonpath = ["backend"]
 testpaths = ["backend/tests"]
+
+[tool.pyright]
+include = ["backend/app"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+venvPath = "backend"
+venv = ".venv"
+extraPaths = ["backend"]

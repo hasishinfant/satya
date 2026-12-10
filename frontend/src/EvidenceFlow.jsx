@@ -241,6 +241,9 @@ export default function EvidenceFlow({ res, live, onOpen = () => {}, focus = nul
                 onClick={() => onOpen([...n.ids][0])}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen([...n.ids][0]) } }}>
                 <title>{[...n.ids].slice(0, 6).map((i) => `${i} · ${(flow.items[i]?.text || '').slice(0, 70)}`).join('\n')}</title>
+                {/* Click target: the bar plus the label block beside it, not just the glyphs */}
+                <rect x={n.x - 6} y={n.y} width={NODE_W + 12} height={n.h} className="node-hit" />
+                <rect x={labelRight - 4} y={n.y} width={isBlocked ? 150 : 130} height={Math.min(n.h, 40)} className="node-hit" />
                 {on && <rect x={n.x - 4} y={n.y - 4} width={NODE_W + 8} height={n.h + 8} rx={6} fill={tone(n.tone)} filter="url(#glow)" opacity=".8" />}
                 <rect x={n.x} y={n.y} width={NODE_W} height={n.h} rx={4} fill={tone(n.tone)}
                   className={'node-bar' + (n.tone === 'pending' ? ' pending' : '')} style={{ y: n.y, height: n.h }} />

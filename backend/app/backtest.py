@@ -21,6 +21,9 @@ News-driven adjustments (the RBI rate rule) are also left out: there is no point
 
 Run from backend/:  python -m app.backtest      (writes app/calibration.json)
 """
+# pyright: reportArgumentType=false, reportAttributeAccessIssue=false, reportCallIssue=false, reportReturnType=false, reportGeneralTypeIssues=false, reportAssignmentType=false
+# (pandas label indexing returns "Series | scalar" unions that pyright cannot narrow; this offline research
+#  script is checked by its own output instead. Every module the server runs is fully type-checked.)
 from __future__ import annotations
 
 import json
@@ -46,8 +49,10 @@ OUT = Path(__file__).with_name("calibration.json")
 def _download() -> tuple[dict[str, pd.Series], pd.Series]:
     import yfinance as yf
 
-    px = yf.download([*UNIVERSE, data.INDEX], period=f"{YEARS}y", auto_adjust=True, progress=False)["Close"]
-    px = px.dropna(subset=[data.INDEX])
+    raw = yf.download([*UNIVERSE, data.INDEX], period=f"{YEARS}y", auto_adjust=True, progress=False)
+    if raw is None or raw.empty:
+        raise SystemExit("No price data downloaded (network or Yahoo Finance unavailable)")
+    px = raw["Close"].dropna(subset=[data.INDEX])
     return {t: px[t].dropna() for t in UNIVERSE if t in px and px[t].notna().sum() > WINDOW}, px[data.INDEX]
 
 

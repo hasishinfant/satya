@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import re
+from typing import Any
 
 from . import citations, llm, risk
 
@@ -57,8 +58,8 @@ def guard(text: str, log: list) -> str:
     if not isinstance(text, str):
         return text
     for rx, repl in BANNED:
-        if rx.search(text):
-            log.append(f"rewrote '{rx.search(text).group(0)}'")
+        if m := rx.search(text):
+            log.append(f"rewrote '{m.group(0)}'")
             text = rx.sub(repl, text)
     return text
 
@@ -134,7 +135,7 @@ def _sentences(text):
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if len(s.strip()) > 20]
 
 
-def _offline_args(role, accepted):
+def _offline_args(role: str, accepted: list[dict]) -> dict[str, Any]:
     args = []
     for e in accepted:
         for s in _sentences(e["text"]):
