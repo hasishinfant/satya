@@ -112,6 +112,7 @@ def consistency_check(judgement: dict, previous: dict | None, prior: float, prev
     if d_llm * d_prior >= 0:
         return None
     judgement["llm_probability"] = previous["llm_probability"]
+    judgement["consistency_rejected"] = True
     return (f"Judge moved {d_llm * 100:+.1f} pp, opposite to the rule-based effect of the new evidence "
             f"({d_prior * 100:+.1f} pp), so the judge's update was rejected and its previous view kept.")
 
@@ -129,17 +130,42 @@ def _debate_and_judge(run: Run, meta: dict, accepted: list[dict], by_id: dict, p
          arguments={r: len(v) for r, v in verified.items()}, dropped=len(dropped),
          cited={r: sorted({c["evidence_id"] for c in v}) for r, v in verified.items()})
     if reused and cached:
-        return debate_out, verified, dropped, cached["judge"], True, None
+        return debate_out, verified, dropped + cached.get("judge_dropped", []), cached["judge"], True, None
     step("judge", status="running")
 
     previous = prev.get("judge") if prev and new_acc and run.online else None
+    busy = any(d.get("error") for d in debate_out.values())  # rate limited this run: keep the judge lean
     judgement = agents.judge(meta, accepted, verified, prior, comps, run.meter, run.online,
-                             previous=previous, new_evidence=new_acc)
+                             previous=previous, new_evidence=new_acc, deep=not busy)
+    judge_dropped = _verify_judge(run, judgement, by_id, prior, agents.prior_evidence_ids(accepted, comps))
     consistency = consistency_check(judgement, previous, prior, prev.get("prior") if prev else None)
-    healthy = not any(d.get("error") for d in debate_out.values()) and not judgement.get("fallback")
+    healthy = not busy and not judgement.get("fallback")
     if run.online and healthy:
-        state.DEBATE_CACHE[run.ticker] = {"fp": fp, "debate": debate_out, "judge": judgement}
-    return debate_out, verified, dropped, judgement, False, consistency
+        state.DEBATE_CACHE[run.ticker] = {"fp": fp, "debate": debate_out, "judge": judgement,
+                                          "judge_dropped": judge_dropped}
+    return debate_out, verified, dropped + judge_dropped, judgement, False, consistency
+
+
+def _verify_judge(run: Run, judgement: dict, by_id: dict, prior: float, counted: set[str]) -> list[dict]:
+    """Check the judge's citations, then set its probability from its verified reasoning steps.
+
+    Key drivers and steps must quote their evidence, match its numbers and be supported by it (one batched
+    support check for both). The judge's probability is the statistical prior plus the surviving steps, so an
+    uncited or made-up reason cannot move the forecast. Steps citing evidence the statistical model already
+    counts (`counted`) are set aside as double counting, not as hallucinations. Returns what was dropped."""
+    drivers, d_bad = citations.verify(judgement.get("key_drivers", []), by_id)
+    raw = judgement.get("reasoning_steps")
+    sized = [s for s in raw if isinstance(s, dict) and agents.step_effect(s) is not None] if isinstance(raw, list) else []
+    judgement["double_counted"] = [{"claim": str(s.get("claim", ""))[:200], "evidence_id": s.get("evidence_id")}
+                                   for s in sized if s.get("evidence_id") in counted]
+    sized = [s for s in sized if s.get("evidence_id") not in counted]
+    steps, s_bad = citations.verify(sized, by_id, keep=("effect_pp",))
+    kept, unsupported = agents.support_check(drivers + steps, by_id, run.meter, run.online)
+    ok = {id(c) for c in kept}
+    judgement["key_drivers"] = [c for c in drivers if id(c) in ok]
+    judgement["reasoning_steps"] = [s for s in steps if id(s) in ok]
+    judgement["llm_probability"] = agents.judge_view(prior, judgement["reasoning_steps"])
+    return [{**b, "agent": "judge"} for b in d_bad + s_bad + unsupported]
 
 
 def _degraded(run: Run, debate_out: dict, judgement: dict) -> dict | None:
@@ -165,6 +191,9 @@ def _forecast(ticker: str, judgement: dict, prior: float, comps: list, stats: di
             "scenarios": scenarios.scenarios(p, (stats or {}).get("tracking_error")),
             "statement": f"{p:.0%} probability that {ticker} beats the NIFTY 50 over the next 4 weeks",
             "llm_probability": llm_p, "statistical_prior": prior, "prior_components": comps,
+            "reasoning": agents.reasoning_ladder(prior, comps, judgement.get("reasoning_steps", []), llm_p, p,
+                                                 rejected=bool(judgement.get("consistency_rejected"))),
+            "double_counted": judgement.get("double_counted", []),
             "blend": "final = 50% judge + 50% statistical prior, clamped to 20-80%"}
 
 
@@ -219,9 +248,7 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
 
     debate_out, verified, dropped, judgement, reused, consistency = _debate_and_judge(
         run, meta, accepted, by_id, prior, comps, prev, new_acc, step)
-    drivers, d_drop = citations.verify(judgement.get("key_drivers", []), by_id)
-    drivers, d_unsup = agents.support_check(drivers, by_id, run.meter, run.online)
-    dropped += [{**b, "agent": "judge"} for b in d_drop + d_unsup]
+    drivers, steps = judgement.get("key_drivers", []), judgement.get("reasoning_steps", [])
     forecast = _forecast(run.ticker, judgement, prior, comps, stats)
     step("judge", status="done", probability=forecast["probability"], llm_probability=forecast["llm_probability"],
          prior=prior, reused=reused)
@@ -230,7 +257,7 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     thesis = agents.guard(judgement.get("thesis", ""), run.guard_log)
     explanation = agents.explain(meta, forecast, thesis, rejected, change, run.meter, run.online, run.guard_log)
 
-    claims_total = sum(len(v) for v in verified.values()) + len(drivers) + len(dropped)
+    claims_total = sum(len(v) for v in verified.values()) + len(drivers) + len(steps) + len(dropped)
     result = {
         "ticker": run.ticker, "meta": meta, "run_at": data.now(),
         "run_number": (prev["run_number"] + 1) if prev else 1,
@@ -261,7 +288,8 @@ def run_analysis(ticker: str, feed: list[dict] | None = None, memo: str | None =
     result["memo"] = sign_memo({
         "ticker": run.ticker, "run_number": result["run_number"], "forecast": forecast,
         "evidence_ids": [e["id"] for e in evidence], "prior": prior,
-        "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis}})
+        "judge": {"llm_probability": forecast["llm_probability"], "thesis": thesis,
+                  "reasoning_steps": [{k: s[k] for k in ("claim", "evidence_id", "quote", "effect_pp")} for s in steps]}})
     result["position"] = _position(run.ticker, forecast, res)
     return result
 

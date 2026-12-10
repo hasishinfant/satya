@@ -1,7 +1,8 @@
 import { Calibration } from './charts'
 import { Icon } from './icons'
 import { inr, pct, signed } from './lib'
-import { AlertButton, Cite, Gauge, STATUS, Spark, useCountUp } from './ui'
+import { Reasoning } from './Reasoning'
+import { AlertButton, Gauge, STATUS, Spark, useCountUp } from './ui'
 
 // Plain-word status for each metric, so colour is never the only signal.
 export const level = {
@@ -79,12 +80,8 @@ export function Verdict({ res, onOpen, calib }) {
       </table>
 
       <div className="inset small">
-        <div className="muted">Judge {pct(f.llm_probability)} · Statistical prior {pct(f.statistical_prior)} · {f.blend}</div>
+        <Reasoning rows={f.reasoning} ignored={f.double_counted} onOpen={onOpen} />
         {res.consistency_check && <div className="warn-text"><Icon name="shieldCheck" />Consistency check: {res.consistency_check}</div>}
-        <details>
-          <summary>How the statistical prior was built</summary>
-          <ul>{f.prior_components.map((c) => <li key={c.factor} {...(c.evidence_id ? { tabIndex: -1 } : {})}>{c.factor}: {c.value} → {typeof c.effect === 'number' ? signed(c.effect) : c.effect} {c.evidence_id && <Cite id={c.evidence_id} onOpen={onOpen} />}</li>)}</ul>
-        </details>
       </div>
       <Calibration c={calib} />
     </>

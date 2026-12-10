@@ -95,6 +95,17 @@ def detect_rate_event(accepted: list[dict]) -> tuple[int, str | None]:
 # that beat NIFTY over the last 3 months tends to give some of it back over the next 4 weeks. The weight
 # was picked on 2023-06..2025-02 only and checked on 2025-02..2026-11, data it never saw.
 REVERSION_WEIGHT = 0.3
+MAX_STEP_PP = 8          # one piece of evidence moves the judge's view by at most this many points
+JUDGE_BOUNDS = (0.25, 0.75)
+LADDER_MIN = 0.002       # leftovers under 0.2 points are rounding, below what the UI shows
+PRIOR_KINDS = ("price", "benchmark", "risk")  # evidence the statistical model is computed from
+
+
+def prior_evidence_ids(accepted: list[dict], comps: list[dict]) -> set[str]:
+    """Evidence the statistical model already counts: price, index and volatility data, plus any rate news it
+    applied. A judge step citing these would count the same information twice."""
+    return ({e["id"] for e in accepted if e.get("kind") in PRIOR_KINDS}
+            | {c["evidence_id"] for c in comps if c.get("evidence_id")})
 
 
 def quant_prior(stats: dict, sector: str, accepted: list[dict]) -> tuple[float, list[dict]]:
@@ -204,7 +215,9 @@ def debate(meta: dict, accepted: list[dict], meter: llm.CostMeter, online: bool)
 
 def judge(meta: dict, accepted: list[dict], verified_args: dict[str, list[dict]], prior: float,
           prior_comps: list[dict], meter: llm.CostMeter, online: bool, previous: dict | None = None,
-          new_evidence: list[dict] | None = None) -> dict:
+          new_evidence: list[dict] | None = None, deep: bool = True) -> dict:
+    """The judge's cited reasoning steps and thesis. `deep` asks for more reasoning; the pipeline turns it off
+    when the debaters were already rate limited, so a busy minute does not spend the quota faster."""
     if not online:
         p = prior
         drivers = [a for role in ("bull", "bear") for a in verified_args.get(role, [])[:2]]
@@ -222,26 +235,38 @@ def judge(meta: dict, accepted: list[dict], verified_args: dict[str, list[dict]]
     system = ("You are the JUDGE on an AI equity research desk. Weigh the Bull, Bear and Skeptic arguments "
               "(only citation-verified arguments are shown) plus the evidence, then commit to a calibrated forecast.\n"
               f"{EVIDENCE_RULES}\n"
-              "Calibration: 50% means no edge. Stay between 25% and 75% unless evidence is overwhelming. "
-              "A statistical prior is provided; move away from it only with cited reasons.\n"
-              'Return JSON: {"llm_probability": float 0-1 (probability the stock BEATS NIFTY 50 over 4 weeks), '
+              "HOW TO FORECAST: start from the statistical prior (its factors are already applied, so never count "
+              "them again). Then write 2-5 reasoning steps. Each step is ONE piece of evidence and how many "
+              "percentage points it moves the probability that the stock beats NIFTY 50 over 4 weeks: positive "
+              f"raises it, negative lowers it, at most {MAX_STEP_PP} points each. Weigh bull and bear evidence "
+              "against each other, so steps of both signs are normal. Size steps honestly: 4-week relative returns "
+              "are mostly noise, so 1-3 points is typical and 5+ needs strong tier-1 evidence. Your probability is "
+              "computed in code as the prior plus your verified steps; a step whose quote is not found is deleted. "
+              "If nothing justifies moving, return no steps.\n"
+              'Return JSON: {"reasoning_steps": [{"claim": str (what the evidence shows and why it moves the odds), '
+              '"evidence_id": str, "quote": str, "effect_pp": number}], '
               '"thesis": str (3-4 sentences), "key_drivers": [{"claim": str, "evidence_id": str, "quote": str}], '
               '"what_would_change_my_mind": [str], "confidence_note": str}')
     update = ""
     if previous:
         new_txt = "\n".join(f"[{e['id']}] {e['text'][:300]}" for e in (new_evidence or [])) or "none"
+        old_steps = json.dumps(previous.get("reasoning_steps", []), ensure_ascii=False)
         update = (f"\nUPDATE MODE. Your previous forecast for this stock was {previous['llm_probability']:.2f} with "
-                  f"thesis: \"{previous['thesis'][:500]}\"\nStart from {previous['llm_probability']:.2f}. Change it ONLY "
-                  f"because of the NEW evidence below, in the direction that evidence implies for this company and sector "
-                  f"(for example, a rate hike usually hurts rate-sensitive sectors). If the new evidence is irrelevant, keep "
-                  f"the same probability. State in the thesis what the new evidence changed and why.\n"
-                  f"NEW evidence since last run:\n{new_txt}\n")
+                  f"thesis: \"{previous['thesis'][:500]}\"\nYour previous reasoning steps: {old_steps}\n"
+                  f"Repeat those steps unchanged, then add steps ONLY for the NEW evidence below, in the direction that "
+                  f"evidence implies for this company and sector (for example, a rate hike usually hurts rate-sensitive "
+                  f"sectors). If the new evidence is irrelevant, add no step. State in the thesis what the new evidence "
+                  f"changed and why.\nNEW evidence since last run:\n{new_txt}\n")
+    counted = ", ".join(sorted(prior_evidence_ids(accepted, prior_comps))) or "none"
     user = (f"Company: {meta['name']} ({meta['ticker']}), sector: {meta['sector']}.\n"
-            f"Statistical prior P(beat NIFTY, 4w) = {prior:.2f}; components: {json.dumps(prior_comps)}\n{update}\n"
+            f"Statistical prior P(beat NIFTY, 4w) = {prior:.2f}; components: {json.dumps(prior_comps)}\n"
+            f"The prior is computed from {counted}: reasoning steps must NOT cite those ids (that would count them "
+            f"twice). Base steps on results, fundamentals, news and user items.\n{update}\n"
             f"DEBATE (only citation-verified arguments; every quote below is verbatim from its evidence id):\n"
             f"{debate_txt}\n\nCore data:\n{evidence_block([e for e in accepted if e['kind'] != 'news' or e['origin'] == 'user'])}")
-    try:
-        return llm.chat_json(system, user, meter, big=True, temperature=0.0)
+    try:  # the judge is the one call that gets deeper reasoning: it weighs every argument into the number
+        return llm.chat_json(system, user, meter, big=True, temperature=0.0,
+                             reasoning=llm.JUDGE_REASONING if deep else None)
     except llm.CALL_ERRORS as e:
         return {"llm_probability": prior, "thesis": f"Judge unavailable ({e}); using statistical prior.",
                 "key_drivers": [], "what_would_change_my_mind": [], "confidence_note": "fallback", "fallback": True}
@@ -322,6 +347,60 @@ def change_explanation(prev: dict | None, cur: dict, new_accepted: list[dict], n
         return base + " " + str(llm.chat_json(system, user, meter, big=False)["explanation"])
     except llm.CALL_ERRORS:  # the numeric summary in `base` is always correct on its own
         return base
+
+
+def step_effect(step: dict) -> float | None:
+    """A reasoning step's effect as a probability change, capped at MAX_STEP_PP; None if it has no usable size."""
+    raw = step.get("effect_pp")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):  # a JSON true is not a size
+        return None
+    try:
+        pp = float(raw)
+    except ValueError:
+        return None
+    if math.isnan(pp):
+        return None
+    return max(-MAX_STEP_PP, min(MAX_STEP_PP, pp)) / 100
+
+
+def judge_view(prior: float, steps: list[dict]) -> float:
+    """The judge's probability is the statistical prior plus its verified, cited steps: nothing else moves it."""
+    p = prior + sum(step_effect(s) or 0.0 for s in steps)
+    return round(max(JUDGE_BOUNDS[0], min(JUDGE_BOUNDS[1], p)), 3)
+
+
+def reasoning_ladder(prior: float, comps: list[dict], steps: list[dict], llm_p: float, final: float,
+                     rejected: bool = False) -> list[dict]:
+    """Every move from 50% to the final forecast, in order. The rows add up to within LADDER_MIN: anything not
+    explained by a factor or a cited step (shrinkage, limits, a rejected update, the blend) is its own row."""
+    rows: list[dict] = [{"kind": "start", "label": "Starting point: no edge", "value": 0.5}]
+    factors = [c for c in comps if isinstance(c.get("effect"), (int, float)) and c["effect"]]
+    rows += [{"kind": "factor", "label": c["factor"], "detail": c["value"], "effect": c["effect"],
+              **({"evidence_id": c["evidence_id"]} if c.get("evidence_id") else {})} for c in factors]
+    rest = prior - 0.5 - sum(c["effect"] for c in factors)
+    if abs(rest) >= LADDER_MIN:
+        shrunk = any(c["factor"] == "volatility shrinkage" for c in comps)
+        rows.append({"kind": "factor", "effect": round(rest, 3),
+                     "label": "Volatility shrinkage toward 50%" if shrunk else "Kept within 25-75%"})
+    rows.append({"kind": "subtotal", "label": "Statistical model", "value": prior})
+    moved = prior
+    for s in steps:
+        e = step_effect(s) or 0.0
+        moved += e
+        rows.append({"kind": "step", "label": s["claim"], "effect": round(e, 3), "evidence_id": s["evidence_id"],
+                     "quote": s.get("quote", ""), "tier": s.get("tier")})
+    if abs(llm_p - moved) >= LADDER_MIN:
+        rows.append({"kind": "adjust", "effect": round(llm_p - moved, 3),
+                     "label": ("Consistency check: update rejected, previous view kept" if rejected
+                               else "Kept within 25-75%")})
+    rows.append({"kind": "subtotal", "label": "Judge's view", "value": llm_p})
+    blended = max(0.2, min(0.8, 0.5 * llm_p + 0.5 * prior))
+    if abs(blended - llm_p) >= LADDER_MIN:
+        rows.append({"kind": "blend", "label": "Blended 50/50 with the statistical model",
+                     "effect": round(blended - llm_p, 3)})
+    # `exact` is the unrounded result; the forecast itself is shown as a whole percent.
+    rows.append({"kind": "final", "label": "Final forecast, rounded", "value": final, "exact": round(blended, 4)})
+    return rows
 
 
 def finalize_probability(raw: object, prior: float) -> tuple[float, float, str]:

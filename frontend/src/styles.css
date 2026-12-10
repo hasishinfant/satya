@@ -353,3 +353,20 @@ details.fold .debate { margin-top: 4px; }
 .edge-note b { display: block; color: var(--text); font-size: 13px; margin-bottom: 2px; }
 .edge-note.edge-up { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 .edge-note.edge-up .icon { color: var(--ok); }
+
+/* How Satya got to the number: a waterfall from 50% to the final forecast */
+.reasoning h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 14px; }
+.ladder { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+.rung { display: grid; grid-template-columns: minmax(0, 1fr) 64px 70px; align-items: center; gap: 10px; padding: 6px 0; }
+.rung-label { display: flex; align-items: flex-start; gap: 6px; min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.rung-label > .icon { flex: none; margin-top: 2px; color: var(--muted); }
+.rung-label .cite { flex: none; }
+.rung-num { text-align: right; font-variant-numeric: tabular-nums; }
+.rung-num.up { color: var(--ok); } .rung-num.down { color: var(--bad); }
+.rung-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .06); overflow: hidden; }
+.rung-bar .fill { display: block; height: 100%; border-radius: 3px; background: var(--info); }
+.rung-bar .fill.up { background: var(--ok); } .rung-bar .fill.down { background: var(--bad); }
+.rung.total { grid-template-columns: minmax(0, 1fr) 70px; border-top: 1px solid rgba(255, 255, 255, .12); font-weight: 600; }
+.rung.start { border-top: 0; }
+.rung.final { font-size: 15px; border-top: 2px solid rgba(255, 255, 255, .22); }
+.rung.step .rung-label { color: var(--text); }

@@ -118,9 +118,16 @@ def available() -> bool:
 
 
 FALLBACK_ORDER = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+# Small jobs (explainer, support checks) fail over to Qwen before the big model, so a spent small-model quota
+# does not drain the big model's quota that the judge needs.
+SMALL_FALLBACK_ORDER = ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
 
 
 MAX_OUTPUT_TOKENS = int(os.getenv("GROQ_MAX_OUTPUT_TOKENS", "1500"))
+# Reasoning effort for gpt-oss models. Most calls stay "low" to protect the free-tier quota; the judge, which
+# weighs every argument into the forecast, gets "medium" (roughly twice its tokens, a few seconds more).
+REASONING_EFFORT = os.getenv("GROQ_REASONING_EFFORT", "low")
+JUDGE_REASONING = os.getenv("GROQ_JUDGE_REASONING", "medium")
 # A model that answered "try again in N minutes" (its daily token quota is spent) is skipped until then,
 # so calls go straight to a model that still has quota instead of spending the run's time budget.
 _EXHAUSTED: dict[str, float] = {}
@@ -131,16 +138,18 @@ def _usable(model: str) -> bool:
     return _EXHAUSTED.get(model, 0) <= time.time()
 
 
-def _body(model: str, system: str, user: str, temperature: float) -> dict[str, Any]:
+def _body(model: str, system: str, user: str, temperature: float, reasoning: str | None = None) -> dict[str, Any]:
     body: dict[str, Any] = {
         "model": model,
         "temperature": temperature,
         "response_format": {"type": "json_object"},
-        "max_completion_tokens": MAX_OUTPUT_TOKENS,  # bounds the daily-quota cost of a rambling answer
+        # Bounds the daily-quota cost of a rambling answer. Reasoning tokens count toward it, so deeper
+        # reasoning gets twice the room; otherwise the answer would be cut off mid-JSON.
+        "max_completion_tokens": MAX_OUTPUT_TOKENS * (2 if reasoning in ("medium", "high") else 1),
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
     }
     if model.startswith("openai/gpt-oss"):
-        body["reasoning_effort"] = os.getenv("GROQ_REASONING_EFFORT", "low")
+        body["reasoning_effort"] = reasoning or REASONING_EFFORT
     elif "qwen3" in model:
         body["reasoning_effort"] = "none"
     return body
@@ -156,12 +165,13 @@ def _parse(data: dict, model: str) -> dict:
     return out
 
 
-def _attempt(model: str, system: str, user: str, temperature: float, meter: CostMeter) -> tuple[str, Any]:
+def _attempt(model: str, system: str, user: str, temperature: float, meter: CostMeter,
+             reasoning: str | None = None) -> tuple[str, Any]:
     """One HTTP call. Returns ("ok", dict) | ("rate", seconds) | ("json", msg) | ("next", msg) | ("retry", msg)."""
     headers = {"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"}
     t0 = time.time()
     try:
-        r = HTTP.post(GROQ_URL, json=_body(model, system, user, temperature), headers=headers,
+        r = HTTP.post(GROQ_URL, json=_body(model, system, user, temperature, reasoning), headers=headers,
                        timeout=min(60.0, meter.check()))
     except httpx.HTTPError as e:
         return "retry", f"{model}: {e}"
@@ -184,13 +194,13 @@ def _attempt(model: str, system: str, user: str, temperature: float, meter: Cost
         return "json", f"{model}: {e}"
 
 
-def _try_model(m: str, system: str, user: str, temperature: float,
-               meter: CostMeter) -> tuple[dict | None, str | None, float | None]:
+def _try_model(m: str, system: str, user: str, temperature: float, meter: CostMeter,
+               reasoning: str | None = None) -> tuple[dict | None, str | None, float | None]:
     """Up to two attempts on one model. Returns (answer, last error, rate-limit wait in seconds or None)."""
     temp, err, wait = temperature, None, None
     for attempt in range(2):
         meter.check()
-        kind, val = _attempt(m, system, user, temp, meter)
+        kind, val = _attempt(m, system, user, temp, meter, reasoning)
         if kind == "ok":
             return val, None, None
         if kind == "rate":
@@ -212,19 +222,20 @@ def _try_model(m: str, system: str, user: str, temperature: float,
 
 
 def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temperature: float = 0.2,
-              model: str | None = None) -> dict:
+              model: str | None = None, reasoning: str | None = None) -> dict:
     """Call Groq and return a JSON object (with "_model" = the model that answered).
 
     Each model has its own per-minute token budget, so on a rate limit the call fails over to the
     next model instead of waiting. If every model is limited, it waits once and retries the first.
     """
     first = model or (BIG_MODEL if big else SMALL_MODEL)
-    chain = [m for m in [first] + [m for m in FALLBACK_ORDER if m != first] if _usable(m)]
+    order = FALLBACK_ORDER if big else SMALL_FALLBACK_ORDER
+    chain = [m for m in [first] + [m for m in order if m != first] if _usable(m)]
     if not chain:
         raise BudgetExceeded("every model's free-tier quota is used up for now; using rule-based fallback")
     last_err, min_wait = None, None
     for m in chain:
-        answer, err, wait = _try_model(m, system, user, temperature, meter)
+        answer, err, wait = _try_model(m, system, user, temperature, meter, reasoning)
         if answer is not None:
             return answer
         last_err = err
@@ -234,7 +245,7 @@ def chat_json(system: str, user: str, meter: CostMeter, big: bool = True, temper
     retry = next((m for m in chain if _usable(m)), None)
     if retry and min_wait is not None and meter.remaining() > min(min_wait, 25) + 8:
         time.sleep(min(min_wait, 25))
-        kind, val = _attempt(retry, system, user, temperature, meter)
+        kind, val = _attempt(retry, system, user, temperature, meter, reasoning)
         if kind == "ok":
             return val
     raise RuntimeError(f"All models failed: {last_err}")

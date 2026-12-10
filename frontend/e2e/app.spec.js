@@ -144,3 +144,18 @@ test('drawers keep keyboard focus inside and return it to the button that opened
   await expect(dialog).toBeHidden()
   await expect(opener).toBeFocused()
 })
+
+test('the verdict shows how the forecast was reached, adding up to the final number', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Analyse/ }).first().click()
+  const verdict = page.getByRole('complementary', { name: 'Verdict' })
+  const ladder = verdict.getByRole('region', { name: /How Satya got to \d+%/ })
+  await expect(ladder).toBeVisible()
+  const items = ladder.getByRole('listitem')
+  await expect(items.first()).toContainText('Starting point: no edge')
+  await expect(items.first()).toContainText('50%')
+  await expect(items.last()).toContainText('Final forecast')
+  const final = await verdict.locator('.kpi .sr-only').textContent()
+  await expect(items.last()).toContainText(final.trim())
+  await expect(ladder.getByText('Statistical model', { exact: true })).toBeVisible()
+})

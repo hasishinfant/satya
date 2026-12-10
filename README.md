@@ -61,9 +61,10 @@ Each step streams to the browser as it finishes. Only accepted evidence ever ent
 | Honest forecast | Held-out backtest, 4,200 forecasts: Brier **0.2497** vs 0.2500 for a coin flip. Only the 54%+ band has a real record (**64%** hit rate, 95% interval 51–75%), and only that band is traded. |
 | Tested, not tuned | A pre-registered search over 189 factor models found nothing better on unseen dates. We kept the simple prior and published the negative result (`factor_search.json`). |
 | Hard to fool | 23 red-team attacks (leetspeak, Cyrillic, base64, Tamil, hidden PDF text, fake JSON output), all caught. Zero false alarms on 877 real news items. |
+| Reasoning you can audit | The judge must justify every point it moves the forecast with a cited step (*"E7 results beat: +3 pts"*). Code checks each quote, caps each step at 8 points, sets aside steps that re-use data the statistical model already counts, and computes the judge's number as prior + verified steps. The verdict shows the whole ladder from 50% to the final number. |
 | Catches hallucinations | On a live run the Bull claimed "coal-to-gas projects"; the source said biogas. The claim was dropped. |
 | Holds up under judging | Shared first look is CDN-cached (0.4 s on a hit). Every run finishes within 60 s on Groq's free tier, falling back to rule-based picks if the models are busy. |
-| Tested code | 138 pytest (90% coverage, enforced), 81 Vitest and 12 Playwright tests (one runs axe-core for WCAG 2.1 AA), plus ruff, pyright, ESLint, `pip-audit` and `npm audit` in CI on every push. |
+| Tested code | 161 pytest (90%+ coverage, enforced), 88 Vitest and 13 Playwright tests (one runs axe-core for WCAG 2.1 AA), plus ruff, pyright, ESLint, `pip-audit` and `npm audit` in CI on every push. |
 
 **Risk:** ≤10% per stock, ≤30% per sector, ≤15% volatility, 8% stops, VaR / ES in ₹, and stress tests for an RBI hike, NIFTY −10% and a sector crash.
 
@@ -87,7 +88,7 @@ Each step streams to the browser as it finishes. Only accepted evidence ever ent
 | **Code quality** | Type hints on every function and a McCabe complexity limit of 10, enforced by ruff (`ANN`, `C90`), with bugbear, bandit, pyupgrade and import order. Blind `except Exception` is banned unless it re-raises or logs the traceback (`BLE`), and model-call failures are caught as one named tuple (`llm.CALL_ERRORS`). `pyright` in standard mode and ESLint run too, all in CI. One module per pipeline step; tunable numbers are named constants. |
 | **Security** | Threat model in [`SECURITY.md`](SECURITY.md): two-layer injection screening, hidden-text extraction, corroboration rules, domain-only trust for user links, HMAC-signed run memos, `defusedxml`, streamed upload caps, strict CSP and headers, rate limits, and no secrets in the browser. Every dependency is pinned, and CI fails on any known vulnerability (`pip-audit`, `npm audit`). |
 | **Efficiency** | Measured below. One pooled HTTP client for every call. Market data (5 sources) and the three debaters run in parallel. Results are cached: research for 10 min; the debate is reused when the evidence fingerprint is unchanged; prompt-guard and citation-support verdicts too. The shared first look is CDN-cached for 15 min. Hashed assets are `immutable`, panels are code-split, and yfinance is imported lazily. Output tokens are capped, and models whose quota is spent are skipped instead of retried. |
-| **Testing** | 138 pytest (API, defences, scenarios, model failover, data parsing) with 90% line coverage and an 85% minimum in CI, 81 Vitest, and 12 Playwright tests that drive the real app, including an axe-core accessibility check. All run offline with fake market data and no API key. |
+| **Testing** | 161 pytest (API, defences, scenarios, reasoning steps, model failover, data parsing) with 90%+ line coverage and an 85% minimum in CI, 88 Vitest, and 13 Playwright tests that drive the real app, including an axe-core accessibility check. All run offline with fake market data and no API key. |
 | **Accessibility** | See [`ACCESSIBILITY.md`](ACCESSIBILITY.md): axe-core WCAG 2.1 AA check in CI, English and Hindi with read-aloud, keyboard-operable flow diagram, screen-reader table for the diagram, live regions, reduced motion, never colour alone. |
 | **Problem statement alignment** | All eight requirements above, plus the live Market Shock test: a real RBI hike reprices rate-sensitive sectors, while fake shocks and poisoned documents move nothing. |
 
@@ -114,7 +115,7 @@ End to end on the live site, a cached first look returns in 0.4 s, and an uncach
 | Agent | Model (Groq, free tier) |
 |---|---|
 | Bull · Bear · Skeptic | `qwen/qwen3.8-27b` · `openai/gpt-oss-20b` · `openai/gpt-oss-120b` |
-| Judge | `openai/gpt-oss-120b` |
+| Judge | `openai/gpt-oss-120b`, medium reasoning (low when the run is rate limited) |
 | Explainer, claim check | `openai/gpt-oss-20b` |
 | Injection classifier | `meta-llama/llama-prompt-guard-2-86m` |
 

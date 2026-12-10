@@ -87,7 +87,10 @@ def unsupported_numbers(claim: str, source_text: str) -> list[str]:
     return missing
 
 
-def verify(claims: list[dict], evidence: dict[str, dict]) -> tuple[list[dict], list[dict]]:
+def verify(claims: list[dict], evidence: dict[str, dict],
+           keep: tuple[str, ...] = ()) -> tuple[list[dict], list[dict]]:
+    """Keep claims whose quote is really in the cited evidence and whose numbers match it.
+    `keep` names extra fields to carry over from each claim (for example a reasoning step's effect)."""
     ok, dropped = [], []
     if not isinstance(claims, list):
         claims = []
@@ -112,6 +115,6 @@ def verify(claims: list[dict], evidence: dict[str, dict]) -> tuple[list[dict], l
         if made_up:
             dropped.append({**c, "why": f"claim states {', '.join(made_up[:3])}, which is not in the cited source {eid}"})
             continue
-        ok.append({"claim": claim, "evidence_id": eid, "quote": quote, "match": loc[0],
+        ok.append({**{k: c[k] for k in keep if k in c}, "claim": claim, "evidence_id": eid, "quote": quote, "match": loc[0],
                    "source": e["source"], "url": e["url"], "tier": e["tier"]})
     return ok, dropped
